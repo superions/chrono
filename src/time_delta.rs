@@ -404,7 +404,7 @@ impl TimeDelta {
         TimeDelta::new(secs, nanos as u32)
     }
 
-    /// Multiply a `TimeDelta` with a i32, returning `None` if overflow occurred.
+    /// Multiplies a `TimeDelta` by an `i32`, returning `None` if the result is out of range.
     #[must_use]
     pub const fn checked_mul(&self, rhs: i32) -> Option<TimeDelta> {
         // Multiply nanoseconds as i64, because it cannot overflow that way.
@@ -412,10 +412,11 @@ impl TimeDelta {
         let (extra_secs, nanos) = div_mod_floor_64(total_nanos, NANOS_PER_SEC as i64);
         // Multiply seconds as i128 to prevent overflow
         let secs: i128 = self.secs as i128 * rhs as i128 + extra_secs as i128;
-        if secs <= i64::MIN as i128 || secs >= i64::MAX as i128 {
+        // Check before narrowing. The constructor also checks nanoseconds at both bounds.
+        if secs < MIN.secs as i128 || secs > MAX.secs as i128 {
             return None;
-        };
-        Some(TimeDelta { secs: secs as i64, nanos: nanos as i32 })
+        }
+        TimeDelta::new(secs as i64, nanos as u32)
     }
 
     /// Divide a `TimeDelta` with a i32, returning `None` if dividing by 0.
@@ -1235,6 +1236,18 @@ mod tests {
         assert!(seconds(i64::MAX / 1000).checked_mul(2000).is_none());
         assert!(seconds(i64::MIN / 1000).checked_mul(2000).is_none());
         assert!(seconds(1).checked_div(0).is_none());
+    }
+
+    #[test]
+    fn test_checked_mul_bounds() {
+        let half = TimeDelta::MAX / 2;
+        let ns = TimeDelta::nanoseconds(1);
+        for (limit, factor) in [(TimeDelta::MAX, 2), (TimeDelta::MIN, -2)] {
+            assert_eq!(limit.checked_mul(2), None);
+            assert_eq!(half.checked_mul(factor), Some(limit));
+            assert_eq!((half + ns).checked_mul(factor), None);
+            assert_eq!((half - ns).checked_mul(factor), Some(limit - ns * factor));
+        }
     }
 
     #[test]
