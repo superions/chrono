@@ -10,9 +10,6 @@ use core::cmp::Ordering;
 use core::ops::{Add, AddAssign, Sub, SubAssign};
 use core::{fmt, hash};
 
-#[cfg(feature = "rkyv")]
-use rkyv::{Archive, Deserialize, Serialize};
-
 #[cfg(all(feature = "unstable-locales", feature = "alloc"))]
 use crate::format::Locale;
 #[cfg(feature = "alloc")]
@@ -54,20 +51,10 @@ use crate::{DateTime, Datelike, TimeDelta, Weekday};
 ///   even though the raw calculation between `NaiveDate` and `TimeDelta` may not.
 #[deprecated(since = "0.4.23", note = "Use `NaiveDate` or `DateTime<Tz>` instead")]
 #[derive(Clone)]
-#[cfg_attr(feature = "rkyv", derive(Archive, Deserialize, Serialize))]
 pub struct Date<Tz: TimeZone> {
     date: NaiveDate,
     offset: Tz::Offset,
 }
-
-/// The minimum possible `Date`.
-#[allow(deprecated)]
-#[deprecated(since = "0.4.20", note = "Use Date::MIN_UTC instead")]
-pub const MIN_DATE: Date<Utc> = Date::<Utc>::MIN_UTC;
-/// The maximum possible `Date`.
-#[allow(deprecated)]
-#[deprecated(since = "0.4.20", note = "Use Date::MAX_UTC instead")]
-pub const MAX_DATE: Date<Utc> = Date::<Utc>::MAX_UTC;
 
 impl<Tz: TimeZone> Date<Tz> {
     /// Makes a new `Date` with given *UTC* date and offset.

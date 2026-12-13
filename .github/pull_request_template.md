@@ -1,5 +1,8 @@
-### Chrono is no longer maintained
+## Change and compatibility
 
-Chrono is deprecated and unmaintained, so pull requests are unlikely to be reviewed or merged.
-See [#1768](https://github.com/chronotope/chrono/issues/1768) for background. We recommend
-migrating to [jiff](https://crates.io/crates/jiff) (or [time](https://crates.io/crates/time)).
+Describe the public behavior, feature combinations and targets affected.
+Include migration guidance for breaking changes and credit adapted work.
+
+## Verification
+
+Record the failing case, the result after the change and any remaining gaps.

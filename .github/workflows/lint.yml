@@ -1,9 +1,5 @@
 name: lint
 
-env:
-  # It's really `--all-features`, but not adding the mutually exclusive features from rkyv
-  ALL_NON_EXCLUSIVE_FEATURES: --features "default unstable-locales rkyv-64 rkyv-validation serde arbitrary"
-
 on:
   push:
     branches: [main, 0.5.x]
@@ -24,7 +20,7 @@ jobs:
       - run: cargo fmt --check --manifest-path fuzz/Cargo.toml
       - run: cargo fmt --check --manifest-path bench/Cargo.toml
       - run: |
-          cargo clippy ${{ env.ALL_NON_EXCLUSIVE_FEATURES }} --all-targets --color=always \
+          cargo clippy --all-features --all-targets --color=always \
             -- -D warnings
       - run: |
           cargo clippy --target=x86_64-pc-windows-msvc --all-targets --color=always \
@@ -50,8 +46,8 @@ jobs:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
       - run: cargo install cargo-deadlinks
-      - run: cargo deadlinks -- ${{ env.ALL_NON_EXCLUSIVE_FEATURES }}
-      - run: cargo doc ${{ env.ALL_NON_EXCLUSIVE_FEATURES }} --no-deps
+      - run: cargo deadlinks -- --all-features
+      - run: cargo doc --all-features --no-deps
         env:
           RUSTDOCFLAGS: -Dwarnings
 

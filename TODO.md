@@ -1,3 +1,7 @@
+> This document records the separate 0.4 maintenance track. For this
+> unpublished 0.5 alpha see [the migration guide](MIGRATION.md) and
+> [the cross-version consumer](ci/compat/src/main.rs).
+
 # Phase 1 — Chrono 0.4 maintenance candidate
 
 This is an independent working plan for [superions/chrono](https://github.com/superions/chrono).

@@ -1287,10 +1287,10 @@ mod tests {
     }
 
     #[test]
-    fn test_serde_bincode() {
-        // Bincode is relevant to test separately from JSON because
+    fn test_serde_binary() {
+        // Postcard is relevant to test separately from JSON because
         // it is not self-describing.
-        use bincode::{deserialize, serialize};
+        use postcard::{from_bytes as deserialize, to_allocvec as serialize};
 
         let dt = Utc.with_ymd_and_hms(2014, 7, 24, 12, 34, 6).unwrap();
         let encoded = serialize(&dt).unwrap();

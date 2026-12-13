@@ -338,55 +338,14 @@ impl<'a, I: Iterator<Item = B> + Clone, B: Borrow<Item<'a>>> DelayedFormat<I> {
 #[cfg(feature = "alloc")]
 impl<'a, I: Iterator<Item = B> + Clone, B: Borrow<Item<'a>>> Display for DelayedFormat<I> {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        // Only padding and truncation require the complete formatted string.
+        if f.width().is_none() && f.precision().is_none() {
+            return self.write_to(f);
+        }
         let mut result = String::new();
         self.write_to(&mut result)?;
         f.pad(&result)
     }
-}
-
-/// Tries to format given arguments with given formatting items.
-/// Internally used by `DelayedFormat`.
-#[cfg(feature = "alloc")]
-#[deprecated(since = "0.4.32", note = "Use DelayedFormat::fmt or DelayedFormat::write_to instead")]
-pub fn format<'a, I, B>(
-    w: &mut fmt::Formatter,
-    date: Option<&NaiveDate>,
-    time: Option<&NaiveTime>,
-    off: Option<&(String, FixedOffset)>,
-    items: I,
-) -> fmt::Result
-where
-    I: Iterator<Item = B> + Clone,
-    B: Borrow<Item<'a>>,
-{
-    DelayedFormat {
-        date: date.copied(),
-        time: time.copied(),
-        off: off.cloned(),
-        items,
-        locale: default_locale(),
-    }
-    .fmt(w)
-}
-
-/// Formats single formatting item
-#[cfg(feature = "alloc")]
-#[deprecated(since = "0.4.32", note = "Use DelayedFormat::fmt or DelayedFormat::write_to instead")]
-pub fn format_item(
-    w: &mut fmt::Formatter,
-    date: Option<&NaiveDate>,
-    time: Option<&NaiveTime>,
-    off: Option<&(String, FixedOffset)>,
-    item: &Item<'_>,
-) -> fmt::Result {
-    DelayedFormat {
-        date: date.copied(),
-        time: time.copied(),
-        off: off.cloned(),
-        items: [item].into_iter(),
-        locale: default_locale(),
-    }
-    .fmt(w)
 }
 
 #[cfg(any(feature = "alloc", feature = "serde"))]
@@ -642,6 +601,26 @@ mod tests {
 
         df.write_to(&mut dt_str).unwrap();
         assert_eq!(dt_str, "2022-02-01 13:50:00.123456789");
+    }
+
+    #[test]
+    fn unpadded_display_stops_when_the_sink_fails() {
+        use crate::format::{DelayedFormat, Item};
+        use core::fmt::{self, Write};
+
+        struct Full;
+        impl Write for Full {
+            fn write_str(&mut self, _: &str) -> fmt::Result {
+                Err(fmt::Error)
+            }
+        }
+
+        let first = core::iter::once(Item::Literal("prefix"));
+        let rest = core::iter::from_fn(|| -> Option<Item<'_>> {
+            panic!("formatting continued after the first write failed")
+        });
+        let value = DelayedFormat::new(None, None, first.chain(rest));
+        assert!(write!(Full, "{value}").is_err());
     }
 
     #[cfg(all(feature = "std", feature = "unstable-locales", feature = "alloc"))]

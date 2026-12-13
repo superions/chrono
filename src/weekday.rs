@@ -1,8 +1,5 @@
 use core::fmt;
 
-#[cfg(any(feature = "rkyv", feature = "rkyv-16", feature = "rkyv-32", feature = "rkyv-64"))]
-use rkyv::{Archive, Deserialize, Serialize};
-
 use crate::OutOfRange;
 
 /// The day of week.
@@ -30,13 +27,6 @@ use crate::OutOfRange;
 /// assert_eq!(sunday.pred(), Weekday::Sat);
 /// ```
 #[derive(PartialEq, Eq, Copy, Clone, Debug, Hash)]
-#[cfg_attr(
-    any(feature = "rkyv", feature = "rkyv-16", feature = "rkyv-32", feature = "rkyv-64"),
-    derive(Archive, Deserialize, Serialize),
-    archive(compare(PartialEq)),
-    archive_attr(derive(Clone, Copy, PartialEq, Eq, Debug, Hash)),
-    cfg_attr(feature = "rkyv-validation", archive(check_bytes))
-)]
 #[cfg_attr(all(feature = "arbitrary", feature = "std"), derive(arbitrary::Arbitrary))]
 #[cfg_attr(feature = "defmt", derive(defmt::Format))]
 pub enum Weekday {
@@ -203,33 +193,16 @@ impl TryFrom<u8> for Weekday {
 /// Any weekday can be represented as an integer from 0 to 6, which equals to
 /// [`Weekday::num_days_from_monday`](#method.num_days_from_monday) in this implementation.
 /// Do not heavily depend on this though; use explicit methods whenever possible.
+#[cfg(feature = "num-traits")]
 impl num_traits::FromPrimitive for Weekday {
     #[inline]
-    fn from_i64(n: i64) -> Option<Weekday> {
-        match n {
-            0 => Some(Weekday::Mon),
-            1 => Some(Weekday::Tue),
-            2 => Some(Weekday::Wed),
-            3 => Some(Weekday::Thu),
-            4 => Some(Weekday::Fri),
-            5 => Some(Weekday::Sat),
-            6 => Some(Weekday::Sun),
-            _ => None,
-        }
+    fn from_i64(n: i64) -> Option<Self> {
+        Self::try_from(u8::try_from(n).ok()?).ok()
     }
 
     #[inline]
-    fn from_u64(n: u64) -> Option<Weekday> {
-        match n {
-            0 => Some(Weekday::Mon),
-            1 => Some(Weekday::Tue),
-            2 => Some(Weekday::Wed),
-            3 => Some(Weekday::Thu),
-            4 => Some(Weekday::Fri),
-            5 => Some(Weekday::Sat),
-            6 => Some(Weekday::Sun),
-            _ => None,
-        }
+    fn from_u64(n: u64) -> Option<Self> {
+        Self::try_from(u8::try_from(n).ok()?).ok()
     }
 }
 
@@ -239,11 +212,7 @@ pub struct ParseWeekdayError {
     pub(crate) _dummy: (),
 }
 
-#[cfg(all(not(feature = "std"), feature = "core-error"))]
 impl core::error::Error for ParseWeekdayError {}
-
-#[cfg(feature = "std")]
-impl std::error::Error for ParseWeekdayError {}
 
 impl fmt::Display for ParseWeekdayError {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
@@ -311,6 +280,19 @@ mod weekday_serde {
 #[cfg(test)]
 mod tests {
     use super::Weekday;
+
+    #[cfg(feature = "num-traits")]
+    #[test]
+    fn weekday_from_primitive() {
+        use num_traits::FromPrimitive;
+
+        assert_eq!(Weekday::from_i64(0), Some(Weekday::Mon));
+        assert_eq!(Weekday::from_u64(6), Some(Weekday::Sun));
+        assert_eq!(Weekday::from_i64(-1), None);
+        assert_eq!(Weekday::from_u64(7), None);
+        assert_eq!(Weekday::from_i64(-256), None);
+        assert_eq!(Weekday::from_u64(256), None);
+    }
 
     #[test]
     fn test_days_since() {
@@ -406,17 +388,5 @@ mod tests {
         for str in errors {
             from_str::<Weekday>(str).unwrap_err();
         }
-    }
-
-    #[test]
-    #[cfg(all(
-        feature = "rkyv-validation",
-        any(feature = "rkyv", feature = "rkyv-16", feature = "rkyv-32", feature = "rkyv-64")
-    ))]
-    fn test_rkyv_validation() {
-        let mon = Weekday::Mon;
-        let bytes = rkyv::to_bytes::<_, 1>(&mon).unwrap();
-
-        assert_eq!(rkyv::from_bytes::<Weekday>(&bytes).unwrap(), mon);
     }
 }

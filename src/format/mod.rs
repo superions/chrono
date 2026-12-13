@@ -33,12 +33,9 @@
 
 #[cfg(all(feature = "alloc", not(feature = "std"), not(test)))]
 use alloc::boxed::Box;
-#[cfg(all(feature = "core-error", not(feature = "std")))]
 use core::error::Error;
 use core::fmt;
 use core::str::FromStr;
-#[cfg(feature = "std")]
-use std::error::Error;
 
 use crate::{Month, ParseMonthError, ParseWeekdayError, Weekday};
 
@@ -56,15 +53,14 @@ pub mod strftime;
 // not require `alloc`.
 pub(crate) mod locales;
 
+#[cfg(feature = "alloc")]
+pub use formatting::DelayedFormat;
 pub use formatting::SecondsFormat;
 pub(crate) use formatting::write_hundreds;
 #[cfg(feature = "alloc")]
 pub(crate) use formatting::write_rfc2822;
 #[cfg(any(feature = "alloc", feature = "serde"))]
 pub(crate) use formatting::write_rfc3339;
-#[cfg(feature = "alloc")]
-#[allow(deprecated)]
-pub use formatting::{DelayedFormat, format, format_item};
 #[cfg(feature = "unstable-locales")]
 pub use locales::Locale;
 pub(crate) use parse::parse_rfc3339;
@@ -488,7 +484,6 @@ impl fmt::Display for ParseError {
     }
 }
 
-#[cfg(any(feature = "core-error", feature = "std"))]
 impl Error for ParseError {
     #[allow(deprecated)]
     fn description(&self) -> &str {

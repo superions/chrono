@@ -1,29 +1,10 @@
-[Chrono][docsrs]: Timezone-aware date and time handling
-========================================
+# Chrono 0.5 alpha
 
-> [!WARNING]
-> Chrono is deprecated and no longer maintained. The companion chrono-tz crate will also no longer
-> receive timezone database updates. We recommend migrating to
-> [jiff](https://crates.io/crates/jiff) (or [time](https://crates.io/crates/time)). See
-> [#1768](https://github.com/chronotope/chrono/issues/1768) for background and the
-> [RUSTSEC-2026-0543](https://rustsec.org/advisories/RUSTSEC-2026-0543.html) advisory.
-
-[![Chrono GitHub Actions][gh-image]][gh-checks]
-[![Chrono on crates.io][cratesio-image]][cratesio]
-[![Chrono on docs.rs][docsrs-image]][docsrs]
-[![Chat][discord-image]][discord]
-[![codecov.io][codecov-img]][codecov-link]
-
-[gh-image]: https://github.com/chronotope/chrono/actions/workflows/test.yml/badge.svg?branch=main
-[gh-checks]: https://github.com/chronotope/chrono/actions/workflows/test.yml?query=branch%3Amain
-[cratesio-image]: https://img.shields.io/crates/v/chrono.svg
-[cratesio]: https://crates.io/crates/chrono
-[docsrs-image]: https://docs.rs/chrono/badge.svg
-[docsrs]: https://docs.rs/chrono
-[discord-image]: https://img.shields.io/discord/976380008299917365?logo=discord
-[discord]: https://discord.gg/sXpav4PS7M
-[codecov-img]: https://img.shields.io/codecov/c/github/chronotope/chrono?logo=codecov
-[codecov-link]: https://codecov.io/gh/chronotope/chrono
+This independent development branch targets Rust 2024. The crate is unpublished.
+See [migration from 0.4](MIGRATION.md) for breaking changes and archive migration.
+The original [maintenance notice](https://github.com/chronotope/chrono/issues/1768)
+and [RustSec advisory](https://rustsec.org/advisories/RUSTSEC-2026-0543.html)
+apply to the upstream crate.
 
 Chrono aims to provide all functionality needed to do correct operations on dates and times in the
 [proleptic Gregorian calendar](https://en.wikipedia.org/wiki/Proleptic_Gregorian_calendar):
@@ -37,13 +18,12 @@ Chrono aims to provide all functionality needed to do correct operations on date
   the current timezone of the OS.
 * Types and operations are implemented to be reasonably efficient.
 
-Timezone data is not shipped with chrono by default to limit binary sizes. Use the companion crate
-[Chrono-TZ](https://crates.io/crates/chrono-tz) or [`tzfile`](https://crates.io/crates/tzfile) for
-full timezone support.
+Chrono uses system timezone data for local time. No timezone database is bundled.
 
 ## Documentation
 
-See [docs.rs](https://docs.rs/chrono/latest/chrono/) for the API reference.
+Run `cargo doc --all-features --no-deps --open` in this checkout to view the alpha API.
+Links to docs.rs describe the upstream release.
 
 ## Limitations
 
@@ -67,24 +47,17 @@ Default features:
 Optional features:
 
 * `serde`: Enable serialization/deserialization via [serde].
-* `rkyv`: Deprecated, use the `rkyv-*` features.
-* `rkyv-16`: Enable serialization/deserialization via [rkyv], using 16-bit integers for integral `*size` types.
-* `rkyv-32`: Enable serialization/deserialization via [rkyv], using 32-bit integers for integral `*size` types.
-* `rkyv-64`: Enable serialization/deserialization via [rkyv], using 64-bit integers for integral `*size` types.
-* `rkyv-validation`: Enable `bytecheck` validation when an rkyv archive feature is selected.
+* `defmt`: Enable compact formatting on embedded targets.
+* `num-traits`: Enable `FromPrimitive` for `Month` and `Weekday`.
 * `arbitrary`: Construct arbitrary instances of a type with the Arbitrary crate.
 * `unstable-locales`: Enable localization. This adds various methods with a `_localized` suffix.
   The implementation and API may change or even be removed in a patch release. Feedback welcome.
-* `oldtime`: This feature no longer has any effect; it used to offer compatibility with the `time` 0.1 crate.
-
-Note: The `rkyv{,-16,-32,-64}` features are mutually exclusive.
 
 [serde]: https://github.com/serde-rs/serde
-[rkyv]: https://github.com/rkyv/rkyv
 
 ## Rust version requirements
 
-The Minimum Supported Rust Version (MSRV) is currently **Rust 1.62.0**.
+The Minimum Supported Rust Version (MSRV) is currently **Rust 1.85.0**.
 
 The MSRV is explicitly tested in CI. It may be bumped in minor releases, but this is not done
 lightly.

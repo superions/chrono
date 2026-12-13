@@ -16,11 +16,8 @@ mod internals;
 pub(crate) mod isoweek;
 pub(crate) mod time;
 
-#[allow(deprecated)]
-pub use self::date::{MAX_DATE, MIN_DATE};
 pub use self::date::{NaiveDate, NaiveDateDaysIterator, NaiveDateWeeksIterator};
-#[allow(deprecated)]
-pub use self::datetime::{MAX_DATETIME, MIN_DATETIME, NaiveDateTime};
+pub use self::datetime::NaiveDateTime;
 pub use self::isoweek::IsoWeek;
 pub use self::time::NaiveTime;
 

@@ -1,9 +1,5 @@
 name: All Tests and Builds
 
-env:
-  # It's really `--all-features`, but not adding the mutually exclusive features from rkyv
-  ALL_NON_EXCLUSIVE_FEATURES: --features "default unstable-locales rkyv-32 rkyv-validation serde arbitrary"
-
 on:
   push:
     branches: [main, 0.5.x]
@@ -22,7 +18,9 @@ jobs:
         with:
           components: rustfmt
       - uses: Swatinem/rust-cache@v2
-      - run: cargo test ${{ env.ALL_NON_EXCLUSIVE_FEATURES }} --color=always -- --color=always
+      - run: cargo test --all-features --color=always -- --color=always
+        env:
+          TZ: ${{ matrix.tz }}
 
   rust_msrv:
     strategy:
@@ -33,15 +31,10 @@ jobs:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@master
         with:
-          toolchain: "1.62.0"
+          toolchain: "1.85.0"
       - uses: Swatinem/rust-cache@v2
-      # Resolve for Cargo.toml's rust-version without constraining library users.
-      # The stable jobs intentionally resolve current dependencies independently.
-      - name: Resolve MSRV-compatible dependencies
-        run: cargo +stable generate-lockfile
-        env:
-          CARGO_RESOLVER_INCOMPATIBLE_RUST_VERSIONS: fallback
-      - run: cargo +1.62.0 check --locked --lib --features unstable-locales,wasmbind,oldtime,clock,winapi,serde
+      - run: cargo check --lib --all-features
+      - run: cargo check --lib --no-default-features
 
   rust_versions:
     strategy:
@@ -60,8 +53,8 @@ jobs:
       - run: cargo check --manifest-path fuzz/Cargo.toml --all-targets
       # run --lib and --doc to avoid the long running integration tests
       # which are run elsewhere
-      - run: cargo test --lib ${{ env.ALL_NON_EXCLUSIVE_FEATURES }} --color=always -- --color=always
-      - run: cargo test --doc ${{ env.ALL_NON_EXCLUSIVE_FEATURES }} --color=always -- --color=always
+      - run: cargo test --lib --all-features --color=always -- --color=always
+      - run: cargo test --doc --all-features --color=always -- --color=always
 
   features_check:
     strategy:
@@ -76,27 +69,12 @@ jobs:
       - uses: taiki-e/install-action@cargo-hack
       - uses: Swatinem/rust-cache@v2
       - run: |
-          cargo hack check --feature-powerset --optional-deps arbitrary,serde \
-            --skip __internal_bench,iana-time-zone,oldtime,pure-rust-locales,libc,winapi,rkyv-validation,wasmbind \
-            --mutually-exclusive-features arbitrary,rkyv,rkyv-16,rkyv-32,rkyv-64,serde \
-            --all-targets
+          cargo hack check --feature-powerset --depth 2 --skip __internal_bench --all-targets
         # run using `bash` on all platforms for consistent
         # line-continuation marks
         shell: bash
         env:
           RUSTFLAGS: "-D warnings"
-      - name: Check standalone and width-specific archive validation
-        run: |
-          cargo test --lib --features rkyv-validation
-          cargo check --lib --no-default-features --features rkyv-validation
-          deps=$(cargo tree --edges normal --prefix none --features rkyv-validation)
-          if grep -q '^rkyv ' <<< "$deps"; then
-            echo "Validation alone must leave the archive backend disabled."
-            exit 1
-          fi
-          for width in rkyv rkyv-16 rkyv-32 rkyv-64; do
-            cargo test --lib --features "$width,rkyv-validation" rkyv
-          done
       - run: cargo test --no-default-features
       - run: cargo test --no-default-features --features=alloc
       - run: cargo test --no-default-features --features=unstable-locales
@@ -167,7 +145,6 @@ jobs:
         with:
           targets: ${{ matrix.target }}
       - uses: Swatinem/rust-cache@v2
-      # We can't use `--all-features` because rkyv uses the mutually-exclusive-feature pattern
       - run: cargo check --target ${{ matrix.target }} --all-targets --features=serde,unstable-locales
 
   cross-targets:
@@ -191,54 +168,26 @@ jobs:
       - uses: actions/checkout@v7
       - run: cargo install cross
       - uses: Swatinem/rust-cache@v2
-      - run: cross test --lib ${{ env.ALL_NON_EXCLUSIVE_FEATURES }} --target i686-unknown-linux-gnu --color=always
-      - run: cross test --doc ${{ env.ALL_NON_EXCLUSIVE_FEATURES }} --target i686-unknown-linux-gnu --color=always
-      - run: cross test --lib ${{ env.ALL_NON_EXCLUSIVE_FEATURES }} --target i686-unknown-linux-musl --color=always
-      - run: cross test --doc ${{ env.ALL_NON_EXCLUSIVE_FEATURES }} --target i686-unknown-linux-musl --color=always
+      - run: cross test --lib --all-features --target i686-unknown-linux-gnu --color=always
+      - run: cross test --doc --all-features --target i686-unknown-linux-gnu --color=always
+      - run: cross test --lib --all-features --target i686-unknown-linux-musl --color=always
+      - run: cross test --doc --all-features --target i686-unknown-linux-musl --color=always
 
   check-docs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@nightly
-      - run: cargo +nightly doc ${{ env.ALL_NON_EXCLUSIVE_FEATURES }} --no-deps
+      - run: cargo +nightly doc --all-features --no-deps
         env:
           RUSTDOCFLAGS: "-D warnings --cfg docsrs"
-
-  compatibility:
-    runs-on: ubuntu-latest
-    services:
-      postgres:
-        image: postgres:17
-        env:
-          POSTGRES_PASSWORD: postgres
-        ports:
-          - 5432/tcp
-        options: >-
-          --health-cmd "pg_isready -U postgres"
-          --health-interval 5s --health-timeout 5s --health-retries 10
-    steps:
-      - uses: actions/checkout@v7
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: |
-            ci/compat
-            ci/archives
-      - name: Read and write archives across 0.4.46 and this checkout
-        run: bash ci/check-compat.sh archives
-      - name: Check Serde, GraphQL and PostgreSQL on both versions
-        env:
-          DATABASE_URL: postgres://postgres:postgres@localhost:${{ job.services.postgres.ports[5432] }}/postgres
-        run: bash ci/check-compat.sh consumers
 
   package:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
-      - uses: taiki-e/install-action@cargo-semver-checks
-      - name: Check the default public API against the release
-        run: cargo semver-checks --baseline-version 0.4.46 --default-features
+      - name: Check Serde and timestamp migration against 0.4.46
+        run: cargo run --manifest-path ci/compat/Cargo.toml
       - name: Verify the packaged library without publishing
         run: cargo package

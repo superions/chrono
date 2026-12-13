@@ -268,10 +268,8 @@ pub trait Datelike: Sized {
 
     /// Get the length in days of the month
     fn num_days_in_month(&self) -> u8 {
-        use num_traits::FromPrimitive;
-        // The value returned from `self.month()` is guaranteed to be in the
-        // range [1,12], which will never result in a `None` value here.
-        let month = Month::from_u32(self.month()).unwrap();
+        // Datelike guarantees a month number in 1..=12.
+        let month = Month::try_from(u8::try_from(self.month()).unwrap()).unwrap();
         // `Month::num_days` will only return `None` if the provided year is out
         // of range. Since we are passing it directly from a verified date, we
         // know it is in range, and the result will never be `None`.

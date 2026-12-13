@@ -31,9 +31,6 @@ use crate::offset::{FixedOffset, LocalResult, Offset, TimeZone, Utc};
 use crate::{Datelike, Months, TimeDelta, Timelike, Weekday};
 use crate::{expect, try_opt};
 
-#[cfg(any(feature = "rkyv", feature = "rkyv-16", feature = "rkyv-32", feature = "rkyv-64"))]
-use rkyv::{Archive, Deserialize, Serialize};
-
 /// documented at re-export site
 #[cfg(feature = "serde")]
 pub(super) mod serde;
@@ -47,23 +44,10 @@ mod tests;
 /// the general-purpose constructors are all via the methods on the
 /// [`TimeZone`](./offset/trait.TimeZone.html) implementations.
 #[derive(Clone)]
-#[cfg_attr(
-    any(feature = "rkyv", feature = "rkyv-16", feature = "rkyv-32", feature = "rkyv-64"),
-    derive(Archive, Deserialize, Serialize),
-    archive(compare(PartialEq, PartialOrd)),
-    cfg_attr(feature = "rkyv-validation", archive(check_bytes))
-)]
 pub struct DateTime<Tz: TimeZone> {
     datetime: NaiveDateTime,
     offset: Tz::Offset,
 }
-
-/// The minimum possible `DateTime<Utc>`.
-#[deprecated(since = "0.4.20", note = "Use DateTime::MIN_UTC instead")]
-pub const MIN_DATETIME: DateTime<Utc> = DateTime::<Utc>::MIN_UTC;
-/// The maximum possible `DateTime<Utc>`.
-#[deprecated(since = "0.4.20", note = "Use DateTime::MAX_UTC instead")]
-pub const MAX_DATETIME: DateTime<Utc> = DateTime::<Utc>::MAX_UTC;
 
 impl<Tz: TimeZone> DateTime<Tz> {
     /// Makes a new `DateTime` from its components: a `NaiveDateTime` in UTC and an `Offset`.
@@ -1834,34 +1818,6 @@ where
 {
     fn format(&self, fmt: defmt::Formatter) {
         defmt::write!(fmt, "{}{}", self.overflowing_naive_local(), self.offset);
-    }
-}
-
-// `fmt::Debug` is hand implemented for the `rkyv::Archive` variant of `DateTime` because
-// deriving a trait recursively does not propagate trait defined associated types with their own
-// constraints:
-// In our case `<<Tz as offset::TimeZone>::Offset as Archive>::Archived`
-// cannot be formatted using `{:?}` because it doesn't implement `Debug`.
-// See below for further discussion:
-// * https://github.com/rust-lang/rust/issues/26925
-// * https://github.com/rkyv/rkyv/issues/333
-// * https://github.com/dtolnay/syn/issues/370
-#[cfg(all(
-    feature = "rkyv-validation",
-    any(feature = "rkyv", feature = "rkyv-16", feature = "rkyv-32", feature = "rkyv-64")
-))]
-impl<Tz: TimeZone> fmt::Debug for ArchivedDateTime<Tz>
-where
-    Tz: Archive,
-    <Tz as Archive>::Archived: fmt::Debug,
-    <<Tz as TimeZone>::Offset as Archive>::Archived: fmt::Debug,
-    <Tz as TimeZone>::Offset: fmt::Debug + Archive,
-{
-    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
-        f.debug_struct("ArchivedDateTime")
-            .field("datetime", &self.datetime)
-            .field("offset", &self.offset)
-            .finish()
     }
 }
 

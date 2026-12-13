@@ -376,18 +376,3 @@ fn test_overflowing_offset() {
     assert_eq!(t.overflowing_add_offset(positive_offset).0, t + positive_offset);
     assert_eq!(t.overflowing_sub_offset(positive_offset).0, t - positive_offset);
 }
-
-#[test]
-#[cfg(all(
-    feature = "rkyv-validation",
-    any(feature = "rkyv", feature = "rkyv-16", feature = "rkyv-32", feature = "rkyv-64")
-))]
-fn test_rkyv_validation() {
-    let t_min = NaiveTime::MIN;
-    let bytes = rkyv::to_bytes::<_, 8>(&t_min).unwrap();
-    assert_eq!(rkyv::from_bytes::<NaiveTime>(&bytes).unwrap(), t_min);
-
-    let t_max = NaiveTime::MAX;
-    let bytes = rkyv::to_bytes::<_, 8>(&t_max).unwrap();
-    assert_eq!(rkyv::from_bytes::<NaiveTime>(&bytes).unwrap(), t_max);
-}

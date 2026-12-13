@@ -130,10 +130,10 @@ mod tests {
     }
 
     #[test]
-    fn test_serde_bincode() {
-        // Bincode is relevant to test separately from JSON because
+    fn test_serde_binary() {
+        // Postcard is relevant to test separately from JSON because
         // it is not self-describing.
-        use bincode::{deserialize, serialize};
+        use postcard::{from_bytes as deserialize, to_allocvec as serialize};
 
         let t = NaiveTime::from_hms_nano_opt(3, 5, 7, 98765432).unwrap();
         let encoded = serialize(&t).unwrap();

@@ -6,9 +6,6 @@
 #[cfg(windows)]
 use std::cmp::Ordering;
 
-#[cfg(any(feature = "rkyv", feature = "rkyv-16", feature = "rkyv-32", feature = "rkyv-64"))]
-use rkyv::{Archive, Deserialize, Serialize};
-
 use super::fixed::FixedOffset;
 use super::{MappedLocalTime, TimeZone};
 #[allow(deprecated)]
@@ -114,13 +111,6 @@ mod tz_info;
 /// assert!(dt1 >= dt2);
 /// ```
 #[derive(Copy, Clone, Debug)]
-#[cfg_attr(
-    any(feature = "rkyv", feature = "rkyv-16", feature = "rkyv-32", feature = "rkyv-64"),
-    derive(Archive, Deserialize, Serialize),
-    archive(compare(PartialEq)),
-    archive_attr(derive(Clone, Copy, Debug)),
-    cfg_attr(feature = "rkyv-validation", archive(check_bytes))
-)]
 #[cfg_attr(feature = "arbitrary", derive(arbitrary::Arbitrary))]
 #[cfg_attr(feature = "defmt", derive(defmt::Format))]
 pub struct Local;
@@ -550,21 +540,5 @@ mod tests {
             lookup_with_dst_transitions(&transitions, NaiveDateTime::MIN),
             MappedLocalTime::Single(dst)
         );
-    }
-
-    #[test]
-    #[cfg(all(
-        feature = "rkyv-validation",
-        any(feature = "rkyv", feature = "rkyv-16", feature = "rkyv-32", feature = "rkyv-64")
-    ))]
-    fn test_rkyv_validation() {
-        let local = Local;
-        // Local is a ZST and serializes to 0 bytes
-        let bytes = rkyv::to_bytes::<_, 0>(&local).unwrap();
-        assert_eq!(bytes.len(), 0);
-
-        // but is deserialized to an archived variant without a
-        // wrapping object
-        assert_eq!(rkyv::from_bytes::<Local>(&bytes).unwrap(), super::ArchivedLocal);
     }
 }

@@ -1,17 +1,10 @@
 //! # Chrono: Date and Time for Rust
 //!
-//! <div class="warning">
+//! This is an independent, unpublished 0.5 alpha. See the [migration guide] for
+//! changes from 0.4. The upstream [maintenance notice] still applies.
 //!
-//! Chrono is deprecated and no longer maintained. The companion chrono-tz crate will also no
-//! longer receive timezone database updates. We recommend migrating to [jiff] (or [time]). See
-//! [#1768] for background and the [RUSTSEC-2026-0543] advisory.
-//!
-//! </div>
-//!
-//! [jiff]: https://crates.io/crates/jiff
-//! [time]: https://crates.io/crates/time
-//! [#1768]: https://github.com/chronotope/chrono/issues/1768
-//! [RUSTSEC-2026-0543]: https://rustsec.org/advisories/RUSTSEC-2026-0543.html
+//! [migration guide]: https://github.com/superions/chrono/blob/dev/modern-0.5/MIGRATION.md
+//! [maintenance notice]: https://github.com/chronotope/chrono/issues/1768
 //!
 //! Chrono aims to provide all functionality needed to do correct operations on dates and times in
 //! the [proleptic Gregorian calendar]:
@@ -24,12 +17,10 @@
 //! * The [`Local`] timezone works with the current timezone of the OS.
 //! * Types and operations are implemented to be reasonably efficient.
 //!
-//! Timezone data is not shipped with chrono by default to limit binary sizes. Use the companion
-//! crate [Chrono-TZ] or [`tzfile`] for full timezone support.
+//! Chrono uses the operating system's timezone data for local time. No timezone
+//! database is bundled.
 //!
 //! [proleptic Gregorian calendar]: https://en.wikipedia.org/wiki/Proleptic_Gregorian_calendar
-//! [Chrono-TZ]: https://crates.io/crates/chrono-tz
-//! [`tzfile`]: https://crates.io/crates/tzfile
 //!
 //! ### Features
 //!
@@ -48,26 +39,15 @@
 //! Optional features:
 //!
 //! - `serde`: Enable serialization/deserialization via [serde].
-//! - `rkyv`: Deprecated, use the `rkyv-*` features.
-//! - `rkyv-16`: Enable serialization/deserialization via [rkyv],
-//!   using 16-bit integers for integral `*size` types.
-//! - `rkyv-32`: Enable serialization/deserialization via [rkyv],
-//!   using 32-bit integers for integral `*size` types.
-//! - `rkyv-64`: Enable serialization/deserialization via [rkyv],
-//!   using 64-bit integers for integral `*size` types.
-//! - `rkyv-validation`: Enable `bytecheck` validation when an rkyv archive feature is selected.
+//! - `defmt`: Enable compact formatting on embedded targets.
+//! - `num-traits`: Enable `FromPrimitive` for `Month` and `Weekday`.
 //! - `arbitrary`: Construct arbitrary instances of a type with the Arbitrary crate.
 //! - `unstable-locales`: Enable localization. This adds various methods with a `_localized` suffix.
 //!   The implementation and API may change or even be removed in a patch release. Feedback welcome.
-//! - `oldtime`: This feature no longer has any effect; it used to offer compatibility with the
-//!   `time` 0.1 crate.
-//!
-//! Note: The `rkyv{,-16,-32,-64}` features are mutually exclusive.
 //!
 //! See the [cargo docs] for examples of specifying features.
 //!
 //! [serde]: https://github.com/serde-rs/serde
-//! [rkyv]: https://github.com/rkyv/rkyv
 //! [cargo docs]: https://doc.rust-lang.org/cargo/reference/specifying-dependencies.html#choosing-features
 //!
 //! ## Overview
@@ -513,7 +493,7 @@
 //!
 //! [chrono#1095]: https://github.com/chronotope/chrono/pull/1095
 
-#![doc(html_root_url = "https://docs.rs/chrono/latest/", test(attr(deny(warnings))))]
+#![doc(test(attr(deny(warnings))))]
 #![warn(unreachable_pub)]
 #![warn(clippy::tests_outside_test_module)]
 #![cfg_attr(not(any(feature = "std", test)), no_std)]
@@ -524,7 +504,6 @@ extern crate alloc;
 
 mod time_delta;
 #[doc(no_inline)]
-#[cfg(any(feature = "std", feature = "core-error"))]
 pub use time_delta::OutOfRangeError;
 pub use time_delta::TimeDelta;
 
@@ -552,15 +531,9 @@ pub mod prelude {
 mod date;
 #[allow(deprecated)]
 pub use date::Date;
-#[doc(no_inline)]
-#[allow(deprecated)]
-pub use date::{MAX_DATE, MIN_DATE};
 
 mod datetime;
 pub use datetime::DateTime;
-#[allow(deprecated)]
-#[doc(no_inline)]
-pub use datetime::{MAX_DATETIME, MIN_DATETIME};
 
 pub mod format;
 /// L10n locales.
@@ -652,28 +625,6 @@ pub mod serde {
     }
 }
 
-/// Zero-copy serialization/deserialization with rkyv.
-///
-/// This module re-exports the `Archived*` versions of chrono's types.
-#[cfg(any(feature = "rkyv", feature = "rkyv-16", feature = "rkyv-32", feature = "rkyv-64"))]
-pub mod rkyv {
-    pub use crate::datetime::ArchivedDateTime;
-    pub use crate::month::ArchivedMonth;
-    pub use crate::naive::date::ArchivedNaiveDate;
-    pub use crate::naive::datetime::ArchivedNaiveDateTime;
-    pub use crate::naive::isoweek::ArchivedIsoWeek;
-    pub use crate::naive::time::ArchivedNaiveTime;
-    pub use crate::offset::fixed::ArchivedFixedOffset;
-    #[cfg(feature = "clock")]
-    pub use crate::offset::local::ArchivedLocal;
-    pub use crate::offset::utc::ArchivedUtc;
-    pub use crate::time_delta::ArchivedTimeDelta;
-    pub use crate::weekday::ArchivedWeekday;
-
-    /// Alias of [`ArchivedTimeDelta`]
-    pub type ArchivedDuration = ArchivedTimeDelta;
-}
-
 /// Out of range error type used in various converting APIs
 #[derive(Clone, Copy, Hash, PartialEq, Eq)]
 pub struct OutOfRange {
@@ -705,10 +656,6 @@ impl defmt::Format for OutOfRange {
     }
 }
 
-#[cfg(feature = "std")]
-impl std::error::Error for OutOfRange {}
-
-#[cfg(all(not(feature = "std"), feature = "core-error"))]
 impl core::error::Error for OutOfRange {}
 
 /// Workaround because `?` is not (yet) available in const context.

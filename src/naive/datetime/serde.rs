@@ -1131,7 +1131,7 @@ mod tests {
     use crate::serde::ts_nanoseconds_option;
     use crate::{DateTime, NaiveDate, NaiveDateTime, TimeZone, Utc};
 
-    use bincode::{deserialize, serialize};
+    use postcard::{from_bytes as deserialize, to_allocvec as serialize};
     use serde_derive::{Deserialize, Serialize};
 
     #[test]
@@ -1274,10 +1274,10 @@ mod tests {
         assert!(from_str(r#"null"#).is_err());
     }
 
-    // Bincode is relevant to test separately from JSON because
+    // Postcard is relevant to test separately from JSON because
     // it is not self-describing.
     #[test]
-    fn test_serde_bincode() {
+    fn test_serde_binary() {
         let dt =
             NaiveDate::from_ymd_opt(2016, 7, 8).unwrap().and_hms_milli_opt(9, 10, 48, 90).unwrap();
         let encoded = serialize(&dt).unwrap();
@@ -1286,7 +1286,7 @@ mod tests {
     }
 
     #[test]
-    fn test_serde_bincode_optional() {
+    fn test_serde_binary_optional() {
         #[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
         struct Test {
             one: Option<i64>,

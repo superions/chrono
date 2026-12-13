@@ -1,8 +1,5 @@
 use core::fmt;
 
-#[cfg(any(feature = "rkyv", feature = "rkyv-16", feature = "rkyv-32", feature = "rkyv-64"))]
-use rkyv::{Archive, Deserialize, Serialize};
-
 use crate::OutOfRange;
 use crate::naive::NaiveDate;
 
@@ -30,13 +27,6 @@ use crate::naive::NaiveDate;
 /// Can be Serialized/Deserialized with serde
 // Actual implementation is zero-indexed, API intended as 1-indexed for more intuitive behavior.
 #[derive(PartialEq, Eq, Copy, Clone, Debug, Hash, PartialOrd, Ord)]
-#[cfg_attr(
-    any(feature = "rkyv", feature = "rkyv-16", feature = "rkyv-32", feature = "rkyv-64"),
-    derive(Archive, Deserialize, Serialize),
-    archive(compare(PartialEq, PartialOrd)),
-    archive_attr(derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug, Hash)),
-    cfg_attr(feature = "rkyv-validation", archive(check_bytes))
-)]
 #[cfg_attr(all(feature = "arbitrary", feature = "std"), derive(arbitrary::Arbitrary))]
 #[cfg_attr(feature = "defmt", derive(defmt::Format))]
 pub enum Month {
@@ -168,9 +158,10 @@ impl Month {
     ///
     /// Yields `None` if `year` is out of range for `NaiveDate`.
     pub fn num_days(&self, year: i32) -> Option<u8> {
+        let first = NaiveDate::from_yo_opt(year, 1)?;
         Some(match *self {
             Month::January => 31,
-            Month::February => match NaiveDate::from_ymd_opt(year, 2, 1)?.leap_year() {
+            Month::February => match first.leap_year() {
                 true => 29,
                 false => 28,
             },
@@ -210,39 +201,17 @@ impl TryFrom<u8> for Month {
     }
 }
 
+/// Converts month numbers from 1 (January) to 12 (December).
+#[cfg(feature = "num-traits")]
 impl num_traits::FromPrimitive for Month {
-    /// Returns an `Option<Month>` from a i64, assuming a 1-index, January = 1.
-    ///
-    /// `Month::from_i64(n: i64)`: | `1`                  | `2`                   | ... | `12`
-    /// ---------------------------| -------------------- | --------------------- | ... | -----
-    /// ``:                        | Some(Month::January) | Some(Month::February) | ... | Some(Month::December)
     #[inline]
-    fn from_u64(n: u64) -> Option<Month> {
-        Self::from_u32(n as u32)
+    fn from_i64(n: i64) -> Option<Self> {
+        Self::try_from(u8::try_from(n).ok()?).ok()
     }
 
     #[inline]
-    fn from_i64(n: i64) -> Option<Month> {
-        Self::from_u32(n as u32)
-    }
-
-    #[inline]
-    fn from_u32(n: u32) -> Option<Month> {
-        match n {
-            1 => Some(Month::January),
-            2 => Some(Month::February),
-            3 => Some(Month::March),
-            4 => Some(Month::April),
-            5 => Some(Month::May),
-            6 => Some(Month::June),
-            7 => Some(Month::July),
-            8 => Some(Month::August),
-            9 => Some(Month::September),
-            10 => Some(Month::October),
-            11 => Some(Month::November),
-            12 => Some(Month::December),
-            _ => None,
-        }
+    fn from_u64(n: u64) -> Option<Self> {
+        Self::try_from(u8::try_from(n).ok()?).ok()
     }
 }
 
@@ -271,10 +240,6 @@ pub struct ParseMonthError {
     pub(crate) _dummy: (),
 }
 
-#[cfg(feature = "std")]
-impl std::error::Error for ParseMonthError {}
-
-#[cfg(all(not(feature = "std"), feature = "core-error"))]
 impl core::error::Error for ParseMonthError {}
 
 impl fmt::Display for ParseMonthError {
@@ -359,6 +324,7 @@ mod tests {
         assert_eq!((dt.year(), dt.month(), dt.day()), (2019, 1, 28));
     }
 
+    #[cfg(feature = "num-traits")]
     #[test]
     fn test_month_enum_primitive_parse() {
         use num_traits::FromPrimitive;
@@ -371,6 +337,9 @@ mod tests {
         assert_eq!(feb_opt, Some(Month::February));
         assert_eq!(dec_opt, Some(Month::December));
         assert_eq!(no_month, None);
+        // Truncating to u32 first would turn both into January.
+        assert_eq!(Month::from_u64((1_u64 << 32) + 1), None);
+        assert_eq!(Month::from_i64(1 - (1_i64 << 32)), None);
 
         let date = Utc.with_ymd_and_hms(2019, 10, 28, 9, 10, 11).unwrap();
         assert_eq!(Month::from_u32(date.month()), Some(Month::October));
@@ -468,20 +437,18 @@ mod tests {
     }
 
     #[test]
-    #[cfg(all(
-        feature = "rkyv-validation",
-        any(feature = "rkyv", feature = "rkyv-16", feature = "rkyv-32", feature = "rkyv-64")
-    ))]
-    fn test_rkyv_validation() {
-        let month = Month::January;
-        let bytes = rkyv::to_bytes::<_, 1>(&month).unwrap();
-        assert_eq!(rkyv::from_bytes::<Month>(&bytes).unwrap(), month);
-    }
-
-    #[test]
     fn num_days() {
         assert_eq!(Month::January.num_days(2020), Some(31));
         assert_eq!(Month::February.num_days(2020), Some(29));
         assert_eq!(Month::February.num_days(2019), Some(28));
+        let min = crate::NaiveDate::MIN.year();
+        let max = crate::NaiveDate::MAX.year();
+        assert_eq!(Month::January.num_days(min), Some(31));
+        assert_eq!(Month::December.num_days(max), Some(31));
+        for n in 1..=12 {
+            let month = Month::try_from(n).unwrap();
+            assert_eq!(month.num_days(min - 1), None);
+            assert_eq!(month.num_days(max + 1), None);
+        }
     }
 }

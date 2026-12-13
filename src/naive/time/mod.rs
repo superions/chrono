@@ -9,9 +9,6 @@ use core::ops::{Add, AddAssign, Sub, SubAssign};
 use core::time::Duration;
 use core::{fmt, str};
 
-#[cfg(any(feature = "rkyv", feature = "rkyv-16", feature = "rkyv-32", feature = "rkyv-64"))]
-use rkyv::{Archive, Deserialize, Serialize};
-
 #[cfg(feature = "alloc")]
 use crate::format::DelayedFormat;
 use crate::format::{
@@ -210,13 +207,6 @@ mod tests;
 /// Since Chrono alone cannot determine any existence of leap seconds,
 /// **there is absolutely no guarantee that the leap second read has actually happened**.
 #[derive(PartialEq, Eq, Hash, PartialOrd, Ord, Copy, Clone)]
-#[cfg_attr(
-    any(feature = "rkyv", feature = "rkyv-16", feature = "rkyv-32", feature = "rkyv-64"),
-    derive(Archive, Deserialize, Serialize),
-    archive(compare(PartialEq, PartialOrd)),
-    archive_attr(derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug, Hash)),
-    cfg_attr(feature = "rkyv-validation", archive(check_bytes))
-)]
 pub struct NaiveTime {
     secs: u32,
     frac: u32,
@@ -1544,7 +1534,8 @@ impl defmt::Format for NaiveTime {
 
         if nano == 0 {
             return;
-        } else if nano % 1_000_000 == 0 {
+        }
+        if nano % 1_000_000 == 0 {
             defmt::write!(fmt, ".{:03}", nano / 1_000_000);
         } else if nano % 1_000 == 0 {
             defmt::write!(fmt, ".{:06}", nano / 1_000);
