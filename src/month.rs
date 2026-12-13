@@ -168,9 +168,10 @@ impl Month {
     ///
     /// Yields `None` if `year` is out of range for `NaiveDate`.
     pub fn num_days(&self, year: i32) -> Option<u8> {
+        let first = NaiveDate::from_yo_opt(year, 1)?;
         Some(match *self {
             Month::January => 31,
-            Month::February => match NaiveDate::from_ymd_opt(year, 2, 1)?.leap_year() {
+            Month::February => match first.leap_year() {
                 true => 29,
                 false => 28,
             },
@@ -210,39 +211,21 @@ impl TryFrom<u8> for Month {
     }
 }
 
+/// Converts month numbers from 1 (January) to 12 (December).
 impl num_traits::FromPrimitive for Month {
-    /// Returns an `Option<Month>` from a i64, assuming a 1-index, January = 1.
-    ///
-    /// `Month::from_i64(n: i64)`: | `1`                  | `2`                   | ... | `12`
-    /// ---------------------------| -------------------- | --------------------- | ... | -----
-    /// ``:                        | Some(Month::January) | Some(Month::February) | ... | Some(Month::December)
     #[inline]
     fn from_u64(n: u64) -> Option<Month> {
-        Self::from_u32(n as u32)
+        Self::try_from(u8::try_from(n).ok()?).ok()
     }
 
     #[inline]
     fn from_i64(n: i64) -> Option<Month> {
-        Self::from_u32(n as u32)
+        Self::try_from(u8::try_from(n).ok()?).ok()
     }
 
     #[inline]
     fn from_u32(n: u32) -> Option<Month> {
-        match n {
-            1 => Some(Month::January),
-            2 => Some(Month::February),
-            3 => Some(Month::March),
-            4 => Some(Month::April),
-            5 => Some(Month::May),
-            6 => Some(Month::June),
-            7 => Some(Month::July),
-            8 => Some(Month::August),
-            9 => Some(Month::September),
-            10 => Some(Month::October),
-            11 => Some(Month::November),
-            12 => Some(Month::December),
-            _ => None,
-        }
+        Self::try_from(u8::try_from(n).ok()?).ok()
     }
 }
 
@@ -371,6 +354,8 @@ mod tests {
         assert_eq!(feb_opt, Some(Month::February));
         assert_eq!(dec_opt, Some(Month::December));
         assert_eq!(no_month, None);
+        assert_eq!(Month::from_u64((1_u64 << 32) + 1), None);
+        assert_eq!(Month::from_i64(1 - (1_i64 << 32)), None);
 
         let date = Utc.with_ymd_and_hms(2019, 10, 28, 9, 10, 11).unwrap();
         assert_eq!(Month::from_u32(date.month()), Some(Month::October));
@@ -483,5 +468,14 @@ mod tests {
         assert_eq!(Month::January.num_days(2020), Some(31));
         assert_eq!(Month::February.num_days(2020), Some(29));
         assert_eq!(Month::February.num_days(2019), Some(28));
+        let min = crate::NaiveDate::MIN.year();
+        let max = crate::NaiveDate::MAX.year();
+        assert_eq!(Month::January.num_days(min), Some(31));
+        assert_eq!(Month::December.num_days(max), Some(31));
+        for n in 1..=12 {
+            let month = Month::try_from(n).unwrap();
+            assert_eq!(month.num_days(min - 1), None);
+            assert_eq!(month.num_days(max + 1), None);
+        }
     }
 }

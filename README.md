@@ -9,6 +9,8 @@
 > This candidate corrects nanosecond rounding in `TimeDelta::checked_div` and
 > precision loss for small negative durations in `as_seconds_f32` and
 > `as_seconds_f64`. Division now truncates once, toward zero.
+> Month conversions reject integers outside 1–12 even when their low bits
+> look valid. `Month::num_days` rejects out-of-range years for every month.
 
 > [!WARNING]
 > Chrono is deprecated and no longer maintained. The companion chrono-tz crate will also no longer
