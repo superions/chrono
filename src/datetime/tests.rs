@@ -5,6 +5,20 @@ use crate::offset::Local;
 use crate::offset::{FixedOffset, Offset, TimeZone, Utc};
 use crate::{Datelike, Days, MappedLocalTime, Months, NaiveDateTime, TimeDelta, Timelike, Weekday};
 
+#[test]
+fn month_length_before_min_date() {
+    let local = DateTime::<Utc>::MIN_UTC.with_timezone(&FixedOffset::west_opt(3600).unwrap());
+    assert_eq!(local.year(), NaiveDate::MIN.year() - 1);
+    assert_eq!(local.num_days_in_month(), 31);
+}
+
+#[test]
+fn month_length_after_max_date() {
+    let local = DateTime::<Utc>::MAX_UTC.with_timezone(&FixedOffset::east_opt(3600).unwrap());
+    assert_eq!(local.year(), NaiveDate::MAX.year() + 1);
+    assert_eq!(local.num_days_in_month(), 31);
+}
+
 #[derive(Clone)]
 struct DstTester;
 

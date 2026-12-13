@@ -270,10 +270,9 @@ pub trait Datelike: Sized {
     fn num_days_in_month(&self) -> u8 {
         // Datelike guarantees a month number in 1..=12.
         let month = Month::try_from(u8::try_from(self.month()).unwrap()).unwrap();
-        // `Month::num_days` will only return `None` if the provided year is out
-        // of range. Since we are passing it directly from a verified date, we
-        // know it is in range, and the result will never be `None`.
-        month.num_days(self.year()).unwrap()
+        // A UTC boundary plus its offset can put the local year just outside
+        // NaiveDate's range. Gregorian month lengths repeat every 400 years.
+        month.num_days(self.year().rem_euclid(400)).unwrap()
     }
 }
 
