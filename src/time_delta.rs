@@ -315,12 +315,13 @@ impl TimeDelta {
 
     /// Returns the fractional number of seconds in the `TimeDelta`.
     pub fn as_seconds_f64(self) -> f64 {
-        self.secs as f64 + self.nanos as f64 / NANOS_PER_SEC as f64
+        // Use components of the same sign to avoid cancellation near zero.
+        self.num_seconds() as f64 + self.subsec_nanos() as f64 / NANOS_PER_SEC as f64
     }
 
     /// Returns the fractional number of seconds in the `TimeDelta`.
     pub fn as_seconds_f32(self) -> f32 {
-        self.secs as f32 + self.nanos as f32 / NANOS_PER_SEC as f32
+        self.num_seconds() as f32 + self.subsec_nanos() as f32 / NANOS_PER_SEC as f32
     }
 
     /// Returns the total number of whole milliseconds in the `TimeDelta`.
@@ -419,24 +420,25 @@ impl TimeDelta {
         TimeDelta::new(secs as i64, nanos as u32)
     }
 
-    /// Divide a `TimeDelta` with a i32, returning `None` if dividing by 0.
+    /// Divides a `TimeDelta` by an `i32`, returning `None` for a zero divisor.
+    /// Fractional nanoseconds are truncated toward zero.
     #[must_use]
     pub const fn checked_div(&self, rhs: i32) -> Option<TimeDelta> {
         if rhs == 0 {
             return None;
         }
-        let secs = self.secs / rhs as i64;
-        let carry = self.secs % rhs as i64;
-        let extra_nanos = carry * NANOS_PER_SEC as i64 / rhs as i64;
-        let nanos = self.nanos / rhs + extra_nanos as i32;
-
-        let (secs, nanos) = match nanos {
-            i32::MIN..=-1 => (secs - 1, nanos + NANOS_PER_SEC),
-            NANOS_PER_SEC..=i32::MAX => (secs + 1, nanos - NANOS_PER_SEC),
-            _ => (secs, nanos),
-        };
-
-        Some(TimeDelta { secs, nanos })
+        let divisor = rhs as i64;
+        let seconds = self.num_seconds();
+        let secs = seconds / divisor;
+        // Combine the signed remainder and fraction before truncating. The remainder
+        // is smaller than the i32 divisor in magnitude, so it fits in i64 nanoseconds.
+        let remainder = (seconds % divisor) * NANOS_PER_SEC as i64 + self.subsec_nanos() as i64;
+        let nanos = (remainder / divisor) as i32;
+        if nanos < 0 {
+            Some(TimeDelta { secs: secs - 1, nanos: nanos + NANOS_PER_SEC })
+        } else {
+            Some(TimeDelta { secs, nanos })
+        }
     }
 
     /// Returns the `TimeDelta` as an absolute (non-negative) value.
@@ -827,6 +829,7 @@ mod tests {
         assert_eq!(TimeDelta::milliseconds(-500).as_seconds_f64(), -0.5);
         assert_eq!(TimeDelta::milliseconds(1_500).as_seconds_f64(), 1.5);
         assert_eq!(TimeDelta::milliseconds(-1_500).as_seconds_f64(), -1.5);
+        assert_eq!(TimeDelta::nanoseconds(-1).as_seconds_f64(), -1e-9);
     }
 
     #[test]
@@ -840,6 +843,7 @@ mod tests {
         assert_eq!(TimeDelta::milliseconds(-500).as_seconds_f32(), -0.5);
         assert_eq!(TimeDelta::milliseconds(1_500).as_seconds_f32(), 1.5);
         assert_eq!(TimeDelta::milliseconds(-1_500).as_seconds_f32(), -1.5);
+        assert_eq!(TimeDelta::nanoseconds(-1).as_seconds_f32(), -1e-9);
     }
 
     #[test]
@@ -1323,6 +1327,26 @@ mod tests {
         );
         assert_eq!(TimeDelta::try_seconds(-4).unwrap() / 3, TimeDelta::nanoseconds(-1_333_333_333));
         assert_eq!(TimeDelta::try_seconds(-4).unwrap() / -3, TimeDelta::nanoseconds(1_333_333_333));
+    }
+
+    #[test]
+    fn test_checked_div_truncates_once() {
+        // Use a wider, single-unit reference even for values outside the i64 nanosecond range.
+        let nanos = |d: TimeDelta| i128::from(d.secs) * 1_000_000_000 + i128::from(d.nanos);
+        for duration in [
+            TimeDelta::nanoseconds(1_000_000_002),
+            TimeDelta::nanoseconds(2),
+            TimeDelta::seconds(3) - TimeDelta::nanoseconds(1),
+            TimeDelta::MAX,
+        ] {
+            for value in [duration, -duration] {
+                for divisor in [3, -3, i32::MIN, i32::MAX] {
+                    let quotient = value.checked_div(divisor).unwrap();
+                    assert_eq!(nanos(quotient), nanos(value) / i128::from(divisor));
+                    assert!((0..1_000_000_000).contains(&quotient.nanos));
+                }
+            }
+        }
     }
 
     #[test]

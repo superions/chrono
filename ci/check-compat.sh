@@ -5,18 +5,32 @@ cd "$(dirname "$0")/.."
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 
+# Keep the release manifest immutable. Give each candidate its own exact
+# requirement and lockfile, sharing only compiled artifacts with the baseline.
+version=$(cargo metadata --format-version 1 --no-deps | jq -er '.packages[] | select(.name == "chrono") | .version')
+[[ $version =~ ^0\.4\.[0-9]+$ ]] || { echo "Expected a 0.4 candidate, got $version" >&2; exit 1; }
+
 # A version mismatch can silently leave a Cargo patch unused. Verify the only
 # Chrono package in the consumer graph before exercising each side of the swap.
 probe() {
     local source=$1 fixture=$2 width=$3
     shift 3
-    local args=(--manifest-path "ci/$fixture/Cargo.toml")
+    local manifest="ci/$fixture/Cargo.toml"
+    local args=()
     if [[ -n $width ]]; then
         args+=(--features "$width")
     fi
     if [[ $source == candidate ]]; then
+        mkdir -p "$tmp/$fixture"
+        if [[ ! -e $tmp/$fixture/src ]]; then
+            cp -R "ci/$fixture/src" "$tmp/$fixture/"
+            sed "/^chrono = /s/=0[.]4[.]46/=$version/" "$manifest" > "$tmp/$fixture/Cargo.toml"
+        fi
+        manifest="$tmp/$fixture/Cargo.toml"
         args+=(--config "patch.crates-io.chrono.path='$PWD'")
     fi
+    args+=(--manifest-path "$manifest")
+    export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$PWD/ci/$fixture/target}"
     cargo metadata --format-version 1 "${args[@]}" |
         jq -e --arg source "$source" --arg manifest "$PWD/Cargo.toml" '
             [.packages[] | select(.name == "chrono")] |

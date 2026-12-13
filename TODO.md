@@ -33,6 +33,14 @@ Standalone validation and archive interchange pass for all three widths.
 The rkyv 0.7 advisory still blocks P1-04 and final qualification. Independent
 human review of the final candidate is outstanding.
 
+The unpublished 0.4.47 candidate also corrects division and conversion of
+signed durations. As of 2026-12-13 the newest 0.7 release (0.7.46) remains
+affected. No patched 0.7 release is available. The [patched rkyv 0.8.17](https://docs.rs/crate/rkyv/0.8.17/source/Cargo.toml)
+requires Rust 1.81 and uses a different archive API. Switching in a patch
+would also break the Rust 1.62 commitment. Keep existing archive consumers on trusted input only
+and plan an explicit data conversion. The independent 0.5 line omits this
+optional integration. Neither line publishes or replaces the registry crate.
+
 - [x] **P1-01 — Establish the baseline.**
 
   The integrator verifies the
