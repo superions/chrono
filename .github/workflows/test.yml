@@ -10,7 +10,7 @@ jobs:
     strategy:
       matrix:
         os: [ubuntu-latest, macos-latest, windows-latest]
-        tz: ["ACST-9:30", "EST4", "UTC0", "Asia/Katmandu"]
+        tz: ["ACST-9:30", "EST4", "UTC0", "Asia/Kathmandu"]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7

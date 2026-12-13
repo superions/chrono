@@ -823,6 +823,11 @@ mod tests {
                 let time_zone_local = TimeZone::local(Some(tz.as_str()))?;
                 let time_zone_local_1 = TimeZone::from_posix_tz(&tz)?;
                 assert_eq!(time_zone_local, time_zone_local_1);
+                // Nepal changed its offset in 1986. Verify a known instant
+                // independently of the parser at 2000-01-01 00:00:00 UTC.
+                if tz == "Asia/Kathmandu" {
+                    assert_eq!(time_zone_local.find_local_time_type(946_684_800)?.offset(), 20_700);
+                }
             }
 
             // `TimeZone::from_posix_tz("UTC")` will return `Error` if the environment does not have

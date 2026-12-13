@@ -39,7 +39,7 @@ fn now() {
     // Ensure offset retrieved when getting local time is correct
     let expected_offset = match tz {
         "ACST-9:30" => FixedOffset::east_opt(19 * 30 * 60).unwrap(),
-        "Asia/Katmandu" => FixedOffset::east_opt(23 * 15 * 60).unwrap(), // No DST thankfully
+        "Asia/Kathmandu" | "Asia/Katmandu" => FixedOffset::east_opt(23 * 15 * 60).unwrap(), // No DST thankfully
         "EDT" | "EST4" | "-0400" => FixedOffset::east_opt(-4 * 60 * 60).unwrap(),
         "EST" | "-0500" => FixedOffset::east_opt(-5 * 60 * 60).unwrap(),
         "UTC0" | "+0000" => FixedOffset::east_opt(0).unwrap(),
