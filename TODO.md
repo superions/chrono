@@ -1,6 +1,6 @@
-> This document records the separate 0.4 maintenance track. For this
-> unpublished 0.5 alpha see [the migration guide](MIGRATION.md) and
-> [the cross-version consumer](ci/compat/src/main.rs).
+> Historical work plan for the 0.4 compatibility line. Archive support
+> remains unresolved on that line. For current 0.5 maintenance see
+> [MAINTENANCE.md](MAINTENANCE.md) and [MIGRATION.md](MIGRATION.md).
 
 # Phase 1 — Chrono 0.4 maintenance candidate
 

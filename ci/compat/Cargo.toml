@@ -6,5 +6,6 @@ publish = false
 
 [dependencies]
 chrono04 = { package = "chrono", version = "=0.4.46", default-features = false, features = ["std", "serde"] }
+fork047 = { package = "chrono", version = "=0.4.47", git = "https://github.com/superions/chrono.git", rev = "7cdf2da2e4804e1063bac979eaec6b9c7ddc0804", default-features = false, features = ["std", "serde"] }
 chrono = { path = "../..", default-features = false, features = ["std", "serde"] }
 serde_json = "1"

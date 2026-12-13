@@ -1,9 +1,9 @@
 //! # Chrono: Date and Time for Rust
 //!
-//! This is an independent, unpublished 0.5 alpha. See the [migration guide] for
+//! This is the independently maintained 0.5 fork distributed through GitHub. See the [migration guide] for
 //! changes from 0.4. The upstream [maintenance notice] still applies.
 //!
-//! [migration guide]: https://github.com/superions/chrono/blob/dev/modern-0.5/MIGRATION.md
+//! [migration guide]: https://github.com/superions/chrono/blob/main/MIGRATION.md
 //! [maintenance notice]: https://github.com/chronotope/chrono/issues/1768
 //!
 //! Chrono aims to provide all functionality needed to do correct operations on dates and times in

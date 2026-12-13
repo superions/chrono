@@ -1,7 +1,7 @@
-# Migrating from Chrono 0.4 to the 0.5 alpha
+# Migrating from Chrono 0.4 to 0.5
 
-This branch is an unpublished compatibility break. Use a separate test checkout
-and pin the reviewed Git revision when evaluating it. The library uses the Rust
+0.5 introduces breaking changes. Use the same release tag or full commit ID
+for both package selectors. The library uses the Rust
 2024 edition and requires Rust and Cargo 1.85 or newer. Consumers may keep their
 own edition.
 
@@ -14,23 +14,22 @@ types. For applications whose dependencies use the shared API, the opt-in
 [`chrono` 0.4 bridge](compat/chrono-04/src/lib.rs) re-exports the 0.5 types
 directly. There is one implementation and no timestamp conversion. This
 uses Cargo's [semver trick](https://doc.rust-lang.org/cargo/reference/resolver.html#version-incompatibility-hazards).
-The bridge is unpublished and requires the same compiler as 0.5.
+The Git-only bridge requires the same compiler as 0.5.
 
-At the **application workspace root**, replace both `<revision>` placeholders
-with the same reviewed full Git commit. Single packages use `[dependencies]`
-in place of `[workspace.dependencies]`. Keep the version selectors so Cargo
+At the **application workspace root**, use both entries below. Single packages
+use `[dependencies]` in place of `[workspace.dependencies]`. Keep the version selectors so Cargo
 can distinguish both packages in the same repository.
 
 ```toml
 [workspace.dependencies]
-chrono = { version = "=0.5.0-alpha.1", git = "https://github.com/superions/chrono.git", rev = "<revision>", features = ["serde"] }
+chrono = { version = "=0.5.0", git = "https://github.com/superions/chrono.git", tag = "v0.5.0", features = ["serde"] }
 
 [patch.crates-io]
-chrono = { version = "=0.4.47", git = "https://github.com/superions/chrono.git", rev = "<revision>" }
+chrono = { version = "=0.4.47", git = "https://github.com/superions/chrono.git", tag = "v0.5.0" }
 ```
 
 1. Resolve in an isolated checkout. Inspect the lock diff and `cargo tree -d`.
-   Expect exactly `chrono 0.4.47+bridge.1` and `chrono 0.5.0-alpha.1` from
+   Expect exactly `chrono 0.4.47+bridge.2` and `chrono 0.5.0` from
    the same commit. The former depends only on the latter. Reject any
    additional Chrono implementation, unused patch or registry fallback.
    Review the source identity and license of both packages in audit and
@@ -50,7 +49,7 @@ chrono = { version = "=0.4.47", git = "https://github.com/superions/chrono.git",
 
 For applications adopting 0.5 without any 0.4 dependencies, omit the patch.
 The [wire fixture](ci/compat/src/main.rs) separately exercises data exchange
-with the original 0.4.46 implementation, including leap seconds.
+with upstream 0.4.46 and the [0.4.47 fork](https://github.com/superions/chrono/commit/7cdf2da2e4804e1063bac979eaec6b9c7ddc0804), including leap seconds.
 
 ## Features and APIs
 
@@ -68,16 +67,21 @@ with the original 0.4.46 implementation, including leap seconds.
 every month. Signed duration division truncates once toward zero and floating
 point conversions retain small negative fractions of a second.
 
-Unpadded, untruncated `Display` now writes directly to the sink. On error
-a prefix may have been written. Use an intermediate string when a destination
-must receive a complete record. Width and precision still apply to the whole
-formatted value.
+Use `DelayedFormat::write_to` to stream into an existing buffer. A format
+error may leave a prefix in the destination. `Display` formats the full
+value before writing, preserving 0.4 padding and precision semantics.
+
+For timestamps from files and other external sources, prefer
+`DateTime::<Utc>::from_system_time(value)` and `datetime.to_system_time()`.
+They return `None` on range failure. Existing `From` conversions still panic
+outside the destination range. System clocks may have lower precision or
+normalize leap seconds.
 
 ## Legacy archives
 
 The 0.7 archive backend is unsupported and affected by
 [RUSTSEC-2026-0235](https://rustsec.org/advisories/RUSTSEC-2026-0235.html).
-The alpha has no built-in rkyv reader. Enabling Serde cannot decode rkyv bytes.
+Chrono 0.5 has no built-in rkyv reader. Enabling Serde cannot decode rkyv bytes.
 
 1. Preserve the original records and identify the writer version, archive width,
    schema, byte order and application-specific wrappers. Reject unknown inputs.

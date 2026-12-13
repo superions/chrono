@@ -8,6 +8,7 @@ cargo metadata --format-version 1 --manifest-path "$manifest" |
         [.packages[] | select(.name == "chrono")] as $chrono |
         ($chrono | sort_by(.manifest_path)) as [$core, $bridge] |
         if ($chrono | length) == 2 and
+            $core.version == "0.5.0" and $bridge.version == "0.4.47+bridge.2" and
             $core.manifest_path == ($root + "/Cargo.toml") and
             $bridge.manifest_path == ($root + "/compat/chrono-04/Cargo.toml") and
             [.resolve.nodes[] | select(.id == $bridge.id) | .dependencies[]] == [$core.id] and

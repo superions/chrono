@@ -1876,23 +1876,66 @@ impl str::FromStr for DateTime<Local> {
 }
 
 #[cfg(feature = "std")]
-impl From<SystemTime> for DateTime<Utc> {
-    fn from(t: SystemTime) -> DateTime<Utc> {
-        let (sec, nsec) = match t.duration_since(UNIX_EPOCH) {
-            Ok(dur) => (dur.as_secs() as i64, dur.subsec_nanos()),
+impl DateTime<Utc> {
+    /// Converts a system clock reading to UTC, returning `None` outside Chrono's range.
+    ///
+    /// Unlike `DateTime::<Utc>::from(time)`, this can be used for arbitrary file timestamps.
+    #[must_use]
+    pub fn from_system_time(time: SystemTime) -> Option<Self> {
+        match time.duration_since(UNIX_EPOCH) {
+            Ok(d) => Self::from_timestamp(i64::try_from(d.as_secs()).ok()?, d.subsec_nanos()),
             Err(e) => {
-                // unlikely but should be handled
-                let dur = e.duration();
-                let (sec, nsec) = (dur.as_secs() as i64, dur.subsec_nanos());
-                if nsec == 0 { (-sec, 0) } else { (-sec - 1, 1_000_000_000 - nsec) }
+                let d = e.duration();
+                // Convert before negation. An unsigned magnitude above i64::MAX
+                // is outside Chrono's range, even for an exact second.
+                let seconds = -i64::try_from(d.as_secs()).ok()?;
+                match d.subsec_nanos() {
+                    0 => Self::from_timestamp(seconds, 0),
+                    nanos => Self::from_timestamp(seconds - 1, 1_000_000_000 - nanos),
+                }
             }
-        };
-        Utc.timestamp_opt(sec, nsec).unwrap()
+        }
+    }
+}
+
+#[cfg(feature = "std")]
+impl<Tz: TimeZone> DateTime<Tz> {
+    /// Converts to the platform clock, returning `None` outside its range.
+    ///
+    /// Subsecond precision depends on the platform. Leap seconds map to the
+    /// following second, as in the conversion with [`From`].
+    #[must_use]
+    pub fn to_system_time(&self) -> Option<SystemTime> {
+        let nanos = self.timestamp_subsec_nanos();
+        let seconds = self.timestamp() + i64::from(nanos / 1_000_000_000);
+        let fraction = nanos % 1_000_000_000;
+        if seconds < 0 {
+            // Subtract once so a valid fractional instant near the platform
+            // minimum never passes through an earlier, unrepresentable second.
+            let delta = Duration::from_secs(seconds.unsigned_abs())
+                - Duration::from_nanos(u64::from(fraction));
+            UNIX_EPOCH.checked_sub(delta)
+        } else {
+            UNIX_EPOCH.checked_add(Duration::new(seconds as u64, fraction))
+        }
+    }
+}
+
+#[cfg(feature = "std")]
+impl From<SystemTime> for DateTime<Utc> {
+    /// # Panics
+    ///
+    /// Panics outside Chrono's range. Use [`DateTime::from_system_time`] for a checked conversion.
+    fn from(t: SystemTime) -> DateTime<Utc> {
+        Self::from_system_time(t).expect("system time outside Chrono's range")
     }
 }
 
 #[cfg(feature = "clock")]
 impl From<SystemTime> for DateTime<Local> {
+    /// # Panics
+    ///
+    /// Panics outside Chrono's range. Use [`DateTime::from_system_time`] before converting to local time.
     fn from(t: SystemTime) -> DateTime<Local> {
         DateTime::<Utc>::from(t).with_timezone(&Local)
     }
@@ -1900,15 +1943,11 @@ impl From<SystemTime> for DateTime<Local> {
 
 #[cfg(feature = "std")]
 impl<Tz: TimeZone> From<DateTime<Tz>> for SystemTime {
+    /// # Panics
+    ///
+    /// Panics outside the platform clock range. Use [`DateTime::to_system_time`] to check the range.
     fn from(dt: DateTime<Tz>) -> SystemTime {
-        let sec = dt.timestamp();
-        let nsec = dt.timestamp_subsec_nanos();
-        if sec < 0 {
-            // unlikely but should be handled
-            UNIX_EPOCH - Duration::new(-sec as u64, 0) + Duration::new(0, nsec)
-        } else {
-            UNIX_EPOCH + Duration::new(sec as u64, nsec)
-        }
+        dt.to_system_time().expect("datetime outside the platform clock range")
     }
 }
 

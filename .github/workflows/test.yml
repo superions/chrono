@@ -218,7 +218,8 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
-      - name: Check Serde and timestamp migration against 0.4.46
+      - run: cargo fmt --manifest-path ci/compat/Cargo.toml --check
+      - name: Check Serde and timestamp migration against upstream 0.4.46 and fork 0.4.47
         run: cargo run --manifest-path ci/compat/Cargo.toml
       - name: Verify the packaged library without publishing
         run: cargo package

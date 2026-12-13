@@ -338,11 +338,9 @@ impl<'a, I: Iterator<Item = B> + Clone, B: Borrow<Item<'a>>> DelayedFormat<I> {
 #[cfg(feature = "alloc")]
 impl<'a, I: Iterator<Item = B> + Clone, B: Borrow<Item<'a>>> Display for DelayedFormat<I> {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
-        // Only padding and truncation require the complete formatted string.
-        if f.width().is_none() && f.precision().is_none() {
-            return self.write_to(f);
-        }
-        let mut result = String::new();
+        // Reserve enough for a full timestamp with nanoseconds and offset.
+        // Format once before padding so invalid items cannot leak a partial record.
+        let mut result = String::with_capacity(40);
         self.write_to(&mut result)?;
         f.pad(&result)
     }
@@ -604,7 +602,19 @@ mod tests {
     }
 
     #[test]
-    fn unpadded_display_stops_when_the_sink_fails() {
+    fn display_rejects_invalid_items_before_writing() {
+        use crate::format::{DelayedFormat, Item};
+        use core::fmt::Write;
+
+        let items = [Item::Literal("prefix"), Item::Error];
+        let value = DelayedFormat::new(None, None, items.iter());
+        let mut output = String::new();
+        assert!(write!(output, "{value}").is_err());
+        assert!(output.is_empty());
+    }
+
+    #[test]
+    fn write_to_stops_when_the_sink_fails() {
         use crate::format::{DelayedFormat, Item};
         use core::fmt::{self, Write};
 
@@ -620,7 +630,7 @@ mod tests {
             panic!("formatting continued after the first write failed")
         });
         let value = DelayedFormat::new(None, None, first.chain(rest));
-        assert!(write!(Full, "{value}").is_err());
+        assert!(value.write_to(&mut Full).is_err());
     }
 
     #[cfg(all(feature = "std", feature = "unstable-locales", feature = "alloc"))]

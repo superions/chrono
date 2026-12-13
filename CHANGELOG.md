@@ -1,9 +1,28 @@
-ChangeLog for Chrono
-====================
+# Chrono release notes
 
-This documents notable changes to [Chrono](https://github.com/chronotope/chrono)
-up to and including version 0.4.19. For later releases, please review the
-release notes on [GitHub](https://github.com/chronotope/chrono/releases).
+## 0.5.0
+
+First stable GitHub release of the independent superions fork, based on
+upstream 0.4.46. Rust 1.85 and edition 2024 are required to build the library.
+Applications may keep their own edition.
+
+- Use the dependency-free core with `default-features = false`. Enable
+  `num-traits` for the legacy numeric conversions.
+- Removed the rkyv 0.7 integration, redundant compatibility features, deprecated
+  global date bounds and the deprecated formatting helpers. See the
+  [migration guide](MIGRATION.md) for all changes and archive migration.
+- Corrected signed duration arithmetic, month range checks, timezone transition
+  boundaries, TZif length validation and parsing of second-precision offsets.
+- Added checked conversions to and from `SystemTime`. Existing `From` conversions
+  remain available. Buffered formatting now reserves space for a full
+  timestamp. Use `write_to` to stream directly to a sink.
+- The optional Git-only `0.4.47+bridge.2` package re-exports the 0.5 types
+  for compatible dependencies that still require 0.4. It has no archive reader.
+
+## Earlier upstream releases
+
+See the [upstream release history](https://github.com/chronotope/chrono/releases)
+for versions after 0.4.19 on the original project.
 
 ## 0.4.19
 

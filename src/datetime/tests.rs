@@ -1393,6 +1393,27 @@ fn test_from_system_time() {
 
     let epoch = Utc.with_ymd_and_hms(1970, 1, 1, 0, 0, 0).unwrap();
 
+    let before = UNIX_EPOCH - Duration::from_micros(1);
+    let negative = DateTime::from_system_time(before).unwrap();
+    assert_eq!(negative.timestamp_micros(), -1);
+    assert_eq!(negative.to_system_time(), Some(before));
+    assert_eq!(
+        negative.format("%Y-%m-%dT%H:%M:%S%.6fZ").to_string(),
+        "1969-12-31T23:59:59.999999Z"
+    );
+    let leap = DateTime::from_timestamp(-1, 1_125_000_000).unwrap();
+    assert_eq!(leap.to_system_time(), UNIX_EPOCH.checked_add(Duration::from_millis(125)));
+
+    // The representable SystemTime range varies across operating systems.
+    for magnitude in [10_000_000_000_000, 1_u64 << 63] {
+        let delta = Duration::from_secs(magnitude);
+        for time in
+            [UNIX_EPOCH.checked_add(delta), UNIX_EPOCH.checked_sub(delta)].into_iter().flatten()
+        {
+            assert_eq!(DateTime::from_system_time(time), None);
+        }
+    }
+
     // SystemTime -> DateTime<Utc>
     assert_eq!(DateTime::<Utc>::from(UNIX_EPOCH), epoch);
     assert_eq!(

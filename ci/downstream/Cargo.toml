@@ -6,7 +6,7 @@ publish = false
 
 [dependencies]
 async-graphql = { version = "=7.2.1", default-features = false, features = ["chrono"] }
-chrono = { path = "../..", features = ["serde"] }
+chrono = { path = "../..", version = "=0.5.0", features = ["serde"] }
 chrono04 = { package = "chrono", version = "=0.4.47" }
 cron = "=0.17.0"
 serde_json = "1"

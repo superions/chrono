@@ -3,7 +3,7 @@ cff-version: 1.2.0
 message: Please cite this crate using these information.
 
 # Version information.
-version: 0.5.0-alpha.1
+version: 0.5.0
 
 # Project information.
 abstract: Date and time library for Rust
@@ -28,4 +28,4 @@ license:
   - MIT
 repository-code: https://github.com/superions/chrono
 title: chrono
-url: https://docs.rs/chrono
+url: https://superions.github.io/chrono/chrono/
