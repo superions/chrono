@@ -69,9 +69,9 @@ pub const MAX_DATETIME: NaiveDateTime = NaiveDateTime::MAX;
     any(feature = "rkyv", feature = "rkyv-16", feature = "rkyv-32", feature = "rkyv-64"),
     derive(Archive, Deserialize, Serialize),
     archive(compare(PartialEq, PartialOrd)),
-    archive_attr(derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug, Hash))
+    archive_attr(derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug, Hash)),
+    cfg_attr(feature = "rkyv-validation", archive(check_bytes))
 )]
-#[cfg_attr(feature = "rkyv-validation", archive(check_bytes))]
 #[cfg_attr(all(feature = "arbitrary", feature = "std"), derive(arbitrary::Arbitrary))]
 pub struct NaiveDateTime {
     date: NaiveDate,
@@ -560,7 +560,7 @@ impl NaiveDateTime {
     ///         .unwrap()
     ///         .and_hms_opt(1, 0, 0)
     ///         .unwrap()
-    ///         .checked_add_months(Months::new(core::i32::MAX as u32 + 1)),
+    ///         .checked_add_months(Months::new(i32::MAX as u32 + 1)),
     ///     None
     /// );
     /// ```
@@ -740,7 +740,7 @@ impl NaiveDateTime {
     ///         .unwrap()
     ///         .and_hms_opt(1, 0, 0)
     ///         .unwrap()
-    ///         .checked_sub_months(Months::new(core::i32::MAX as u32 + 1)),
+    ///         .checked_sub_months(Months::new(i32::MAX as u32 + 1)),
     ///     None
     /// );
     /// ```

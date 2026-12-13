@@ -1,10 +1,9 @@
 [package]
 name = "chrono"
-version = "0.4.46"
+version = "0.4.47"
+publish = false
 description = "Date and time library for Rust"
-homepage = "https://github.com/chronotope/chrono"
-documentation = "https://docs.rs/chrono/"
-repository = "https://github.com/chronotope/chrono"
+repository = "https://github.com/superions/chrono"
 keywords = ["date", "time", "calendar"]
 categories = ["date-and-time"]
 readme = "README.md"

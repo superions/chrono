@@ -14,7 +14,7 @@ jobs:
     strategy:
       matrix:
         os: [ubuntu-latest, macos-latest, windows-latest]
-        tz: ["ACST-9:30", "EST4", "UTC0", "Asia/Katmandu"]
+        tz: ["ACST-9:30", "EST4", "UTC0", "Asia/Kathmandu"]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7
@@ -23,10 +23,9 @@ jobs:
           components: rustfmt
       - uses: Swatinem/rust-cache@v2
       - run: cargo test ${{ env.ALL_NON_EXCLUSIVE_FEATURES }} --color=always -- --color=always
+        env:
+          TZ: ${{ matrix.tz }}
 
-  # later this may be able to be included with the below
-  # kept separate for now as the following don't compile on 1.60
-  # * arbitrary (requires 1.63 as of v1.3.0)
   rust_msrv:
     strategy:
       matrix:
@@ -38,10 +37,13 @@ jobs:
         with:
           toolchain: "1.62.0"
       - uses: Swatinem/rust-cache@v2
-      # run --lib and --doc to avoid the long running integration tests
-      # which are run elsewhere
-      - run: |
-          cargo check --lib --features unstable-locales,wasmbind,oldtime,clock,winapi,serde
+      # Resolve for Cargo.toml's rust-version without constraining library users.
+      # The stable jobs intentionally resolve current dependencies independently.
+      - name: Resolve MSRV-compatible dependencies
+        run: cargo +stable generate-lockfile
+        env:
+          CARGO_RESOLVER_INCOMPATIBLE_RUST_VERSIONS: fallback
+      - run: cargo +1.62.0 check --locked --lib --features unstable-locales,wasmbind,oldtime,clock,winapi,serde
 
   rust_versions:
     strategy:
@@ -85,6 +87,18 @@ jobs:
         shell: bash
         env:
           RUSTFLAGS: "-D warnings"
+      - name: Check standalone and width-specific archive validation
+        run: |
+          cargo test --lib --features rkyv-validation
+          cargo check --lib --no-default-features --features rkyv-validation
+          deps=$(cargo tree --edges normal --prefix none --features rkyv-validation)
+          if grep -q '^rkyv ' <<< "$deps"; then
+            echo "Validation alone must leave the archive backend disabled."
+            exit 1
+          fi
+          for width in rkyv rkyv-16 rkyv-32 rkyv-64; do
+            cargo test --lib --features "$width,rkyv-validation" rkyv
+          done
       - run: cargo test --no-default-features
       - run: cargo test --no-default-features --features=alloc
       - run: cargo test --no-default-features --features=unstable-locales
@@ -192,3 +206,41 @@ jobs:
       - run: cargo +nightly doc ${{ env.ALL_NON_EXCLUSIVE_FEATURES }} --no-deps
         env:
           RUSTDOCFLAGS: "-D warnings --cfg docsrs"
+
+  compatibility:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432/tcp
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            ci/compat
+            ci/archives
+      - name: Read and write archives across 0.4.46 and this checkout
+        run: bash ci/check-compat.sh archives
+      - name: Check Serde, GraphQL and PostgreSQL on both versions
+        env:
+          DATABASE_URL: postgres://postgres:postgres@localhost:${{ job.services.postgres.ports[5432] }}/postgres
+        run: bash ci/check-compat.sh consumers
+
+  package:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: taiki-e/install-action@cargo-semver-checks
+      - name: Check the default public API against the release
+        run: cargo semver-checks --baseline-version 0.4.46 --default-features
+      - name: Verify the packaged library without publishing
+        run: cargo package

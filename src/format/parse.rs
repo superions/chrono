@@ -9,7 +9,7 @@ use core::str;
 
 use super::scan;
 use super::{BAD_FORMAT, INVALID, OUT_OF_RANGE, TOO_LONG, TOO_SHORT};
-use super::{Fixed, InternalFixed, InternalInternal, Item, Numeric, Pad, Parsed};
+use super::{Fixed, InternalFixed, InternalInternal, Item, Numeric, OffsetPrecision, Pad, Parsed};
 use super::{ParseError, ParseResult};
 use crate::{DateTime, FixedOffset, MappedLocalTime, NaiveDate, NaiveTime, Weekday};
 
@@ -244,7 +244,13 @@ pub(crate) fn parse_rfc3339(mut s: &str) -> ParseResult<DateTime<FixedOffset>> {
         .ok_or(OUT_OF_RANGE)?;
 
     // Max for the hours field is `23`, and for the minutes field `59`.
-    let offset = try_consume!(scan::timezone_offset(s, |s| scan::char(s, b':'), true, false, true));
+    let offset = try_consume!(scan::timezone_offset(
+        s,
+        |s| scan::char(s, b':'),
+        true,
+        OffsetPrecision::Minutes,
+        true,
+    ));
     if !s.is_empty() {
         return Err(TOO_LONG);
     }
@@ -341,7 +347,8 @@ where
         }};
     }
 
-    for item in items {
+    let mut items = items.peekable();
+    while let Some(item) = items.next() {
         match *item.borrow() {
             Item::Literal(prefix) => {
                 if s.len() < prefix.len() {
@@ -518,13 +525,54 @@ where
                     | &TimezoneOffsetDoubleColon
                     | &TimezoneOffsetTripleColon
                     | &TimezoneOffset => {
+                        // Reserve a following colon for the format, even after optional
+                        // whitespace (%::z :%S) or empty literals. Apply the whitespace
+                        // after the offset once we know where it ends.
+                        let mut trim_after = false;
+                        let mut precision = OffsetPrecision::Minutes;
+                        if *spec == TimezoneOffsetDoubleColon {
+                            precision = OffsetPrecision::OptionalSeconds;
+                            while let Some(next) = items.peek() {
+                                match next.borrow() {
+                                    Item::Literal("") => {}
+                                    #[cfg(feature = "alloc")]
+                                    Item::OwnedLiteral(lit) if lit.is_empty() => {}
+                                    Item::Space(_) => trim_after = true,
+                                    #[cfg(feature = "alloc")]
+                                    Item::OwnedSpace(_) => trim_after = true,
+                                    // Fractions may be omitted before a literal colon.
+                                    // A zone name can itself begin with a colon.
+                                    Item::Fixed(
+                                        Nanosecond | Nanosecond3 | Nanosecond6 | Nanosecond9
+                                        | TimezoneName,
+                                    ) => {
+                                        precision = OffsetPrecision::Minutes;
+                                        break;
+                                    }
+                                    Item::Literal(lit) if lit.starts_with(':') => {
+                                        precision = OffsetPrecision::Minutes;
+                                        break;
+                                    }
+                                    #[cfg(feature = "alloc")]
+                                    Item::OwnedLiteral(lit) if lit.starts_with(':') => {
+                                        precision = OffsetPrecision::Minutes;
+                                        break;
+                                    }
+                                    _ => break,
+                                }
+                                items.next();
+                            }
+                        }
                         let offset = try_consume!(scan::timezone_offset(
                             s.trim_start(),
                             scan::colon_or_space,
                             false,
-                            false,
+                            precision,
                             true,
                         ));
+                        if trim_after {
+                            s = s.trim_start();
+                        }
                         parsed.set_offset(i64::from(offset))?;
                     }
 
@@ -533,7 +581,7 @@ where
                             s.trim_start(),
                             scan::colon_or_space,
                             true,
-                            false,
+                            OffsetPrecision::Minutes,
                             true,
                         ));
                         parsed.set_offset(i64::from(offset))?;
@@ -545,7 +593,7 @@ where
                             s.trim_start(),
                             scan::colon_or_space,
                             true,
-                            true,
+                            OffsetPrecision::OptionalMinutes,
                             true,
                         ));
                         parsed.set_offset(i64::from(offset))?;
@@ -557,7 +605,7 @@ where
                         // "Same as `%Y-%m-%dT%H:%M:%S%.f%:z` (...)
                         // This format also supports having a `Z` or `UTC` in place of `%:z`."
                         // Use the relaxed parser to match this description.
-                        try_consume!(parse_rfc3339_relaxed(parsed, s))
+                        try_consume!(parse_rfc3339_relaxed(parsed, s, OffsetPrecision::Minutes))
                     }
                 }
             }
@@ -573,6 +621,7 @@ where
 /// Accepts a relaxed form of RFC3339.
 /// A space or a 'T' are accepted as the separator between the date and time
 /// parts. Additional spaces are allowed between each component.
+/// The offset can include seconds as printed by `Display`.
 ///
 /// All of these examples are equivalent:
 /// ```
@@ -587,7 +636,7 @@ impl str::FromStr for DateTime<FixedOffset> {
 
     fn from_str(s: &str) -> ParseResult<DateTime<FixedOffset>> {
         let mut parsed = Parsed::new();
-        let (s, _) = parse_rfc3339_relaxed(&mut parsed, s)?;
+        let (s, _) = parse_rfc3339_relaxed(&mut parsed, s, OffsetPrecision::OptionalSeconds)?;
         if !s.trim_start().is_empty() {
             return Err(TOO_LONG);
         }
@@ -604,7 +653,11 @@ impl str::FromStr for DateTime<FixedOffset> {
 ///   `DateTime<Utc>`.
 /// - There can be spaces between any of the components.
 /// - The colon in the offset may be missing.
-fn parse_rfc3339_relaxed<'a>(parsed: &mut Parsed, mut s: &'a str) -> ParseResult<(&'a str, ())> {
+fn parse_rfc3339_relaxed<'a>(
+    parsed: &mut Parsed,
+    mut s: &'a str,
+    precision: OffsetPrecision,
+) -> ParseResult<(&'a str, ())> {
     const DATE_ITEMS: &[Item<'static>] = &[
         Item::Numeric(Numeric::Year, Pad::Zero),
         Item::Space(""),
@@ -639,7 +692,7 @@ fn parse_rfc3339_relaxed<'a>(parsed: &mut Parsed, mut s: &'a str) -> ParseResult
     let (s, offset) = if s.len() >= 3 && "UTC".as_bytes().eq_ignore_ascii_case(&s.as_bytes()[..3]) {
         (&s[3..], 0)
     } else {
-        scan::timezone_offset(s, scan::colon_or_space, true, false, true)?
+        scan::timezone_offset(s, scan::colon_or_space, true, precision, true)?
     };
     parsed.set_offset(i64::from(offset))?;
     Ok((s, ()))
@@ -1298,10 +1351,6 @@ mod tests {
         check(" :Z", &[fixed(TimezoneOffsetColon)], Err(INVALID));
         check(" Z", &[fixed(TimezoneOffsetColon)], Err(INVALID));
         check(" z", &[fixed(TimezoneOffsetColon)], Err(INVALID));
-        // testing `TimezoneOffsetColon` also tests same path as `TimezoneOffsetDoubleColon`
-        // and `TimezoneOffsetTripleColon` for function `parse_internal`.
-        // No need for separate tests for `TimezoneOffsetDoubleColon` and
-        // `TimezoneOffsetTripleColon`.
 
         // TimezoneOffsetZ
         check("1", &[fixed(TimezoneOffsetZ)], Err(INVALID));
@@ -1662,6 +1711,61 @@ mod tests {
                 offset: 0
             ),
         );
+    }
+
+    #[test]
+    fn test_offset_seconds_roundtrip() {
+        for seconds in [1, -1, 3599, -3599, 86399, -86399] {
+            let offset = FixedOffset::east_opt(seconds).unwrap();
+            assert_eq!(offset.to_string().parse::<FixedOffset>(), Ok(offset));
+            let dt = offset.with_ymd_and_hms(2024, 2, 29, 0, 0, 0).unwrap();
+            let parsed = dt.to_string().parse::<DateTime<FixedOffset>>().unwrap();
+            assert_eq!(parsed.offset(), &offset);
+            assert_eq!(parsed.naive_local(), dt.naive_local());
+        }
+        for bad in ["+01:02:", "+01:02:3", "+01:02:60", "+01:02:3X", "+01:02:345", "+01:02junk"] {
+            assert!(bad.parse::<FixedOffset>().is_err(), "{bad}");
+            let dt = format!("2000-01-01T00:00:00{bad}");
+            assert!(dt.parse::<DateTime<FixedOffset>>().is_err(), "{dt}");
+        }
+        assert!(DateTime::parse_from_rfc3339("2000-01-01T00:00:00+01:02:03").is_err());
+    }
+
+    #[test]
+    fn test_offset_seconds_field_boundaries() {
+        const OFFSET: Item<'static> = fixed(Fixed::TimezoneOffsetDoubleColon);
+        check("−00:00:45", &[OFFSET], parsed!(offset: -45));
+        check("+01:30:60", &[OFFSET], Err(TOO_LONG));
+        check("+01:30:5", &[OFFSET], Err(TOO_LONG));
+        check("+01:30", &[OFFSET], parsed!(offset: 5400));
+        check(
+            "+01:30:45",
+            &[OFFSET, Item::Literal(":"), num(Numeric::Second)],
+            parsed!(offset: 5400, second: 45),
+        );
+        check(
+            "-01:30:45/23",
+            &[OFFSET, Item::Literal("/"), num(Numeric::Second)],
+            parsed!(offset: -5445, second: 23),
+        );
+        check("+01:30:45", &[fixed(Fixed::TimezoneOffsetColon)], Err(TOO_LONG));
+        let mut p = Parsed::new();
+        parse(&mut p, "+01:30:45", StrftimeItems::new("%::z :%S")).unwrap();
+        assert_eq!(p.offset(), Some(5400));
+        assert_eq!(p.second(), Some(45));
+        let mut p = Parsed::new();
+        parse(&mut p, "+01:30:12:34", StrftimeItems::new("%::z:%H:%M")).unwrap();
+        assert_eq!(p.offset(), Some(5400));
+        assert_eq!(p.minute(), Some(34));
+        for fmt in ["%::z%.f:%S", "%::z%.3f:%S", "%::z%.6f:%S", "%::z%.9f:%S"] {
+            let mut p = Parsed::new();
+            parse(&mut p, "+01:30:45", StrftimeItems::new(fmt)).unwrap();
+            assert_eq!(p.offset(), Some(5400));
+            assert_eq!(p.second(), Some(45));
+        }
+        let mut p = Parsed::new();
+        let tail = parse_and_remainder(&mut p, "+01:30:tail", StrftimeItems::new("%::z"));
+        assert_eq!(tail, Ok(":tail"));
     }
 
     #[track_caller]

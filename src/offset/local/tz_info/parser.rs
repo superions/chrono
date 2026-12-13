@@ -131,11 +131,11 @@ impl<'a> State<'a> {
 
         Ok(Self {
             time_size,
-            transition_times: cursor.read_exact(header.transition_count * time_size)?,
+            transition_times: cursor.read_records(header.transition_count, time_size)?,
             transition_types: cursor.read_exact(header.transition_count)?,
-            local_time_types: cursor.read_exact(header.type_count * 6)?,
+            local_time_types: cursor.read_records(header.type_count, 6)?,
             names: cursor.read_exact(header.char_count)?,
-            leap_seconds: cursor.read_exact(header.leap_count * (time_size + 4))?,
+            leap_seconds: cursor.read_records(header.leap_count, time_size + 4)?,
             std_walls: cursor.read_exact(header.std_wall_count)?,
             ut_locals: cursor.read_exact(header.ut_local_count)?,
             header,
@@ -262,6 +262,13 @@ impl<'a> Cursor<'a> {
         }
     }
 
+    // Header counts are u32, but the corresponding byte length may not fit on
+    // 32-bit platforms. See n0liu's report and patch in chronotope/chrono#1812.
+    fn read_records(&mut self, count: usize, width: usize) -> Result<&'a [u8], Error> {
+        let bytes = count.checked_mul(width).ok_or(Error::InvalidTzFile("invalid block length"))?;
+        Ok(self.read_exact(bytes)?)
+    }
+
     /// Read exactly `count` bytes, reducing remaining data and incrementing read count
     pub(crate) fn read_exact(&mut self, count: usize) -> Result<&'a [u8], io::Error> {
         match (self.remaining.get(..count), self.remaining.get(count..)) {
@@ -345,4 +352,23 @@ enum Version {
     V2,
     /// Version 3
     V3,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::parse;
+
+    #[test]
+    fn oversized_tzif_counts_are_rejected() {
+        // One type record and a NUL name let the parser reach the leap-second block.
+        // Each count overflows its block length on 32-bit and is truncated on 64-bit.
+        for field in [28, 32, 36] {
+            let mut bytes = [0; 44 + 6 + 1];
+            bytes[..4].copy_from_slice(b"TZif");
+            bytes[39] = 1;
+            bytes[43] = 1;
+            bytes[field..field + 4].copy_from_slice(&u32::MAX.to_be_bytes());
+            assert!(parse(&bytes).is_err());
+        }
+    }
 }

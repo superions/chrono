@@ -378,7 +378,10 @@ fn test_overflowing_offset() {
 }
 
 #[test]
-#[cfg(feature = "rkyv-validation")]
+#[cfg(all(
+    feature = "rkyv-validation",
+    any(feature = "rkyv", feature = "rkyv-16", feature = "rkyv-32", feature = "rkyv-64")
+))]
 fn test_rkyv_validation() {
     let t_min = NaiveTime::MIN;
     let bytes = rkyv::to_bytes::<_, 8>(&t_min).unwrap();

@@ -56,9 +56,9 @@ const SECS_PER_WEEK: i64 = 604_800;
     any(feature = "rkyv", feature = "rkyv-16", feature = "rkyv-32", feature = "rkyv-64"),
     derive(Archive, Deserialize, Serialize),
     archive(compare(PartialEq, PartialOrd)),
-    archive_attr(derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug, Hash))
+    archive_attr(derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug, Hash)),
+    cfg_attr(feature = "rkyv-validation", archive(check_bytes))
 )]
-#[cfg_attr(feature = "rkyv-validation", archive(check_bytes))]
 #[cfg_attr(feature = "defmt", derive(defmt::Format))]
 pub struct TimeDelta {
     secs: i64,
@@ -315,12 +315,13 @@ impl TimeDelta {
 
     /// Returns the fractional number of seconds in the `TimeDelta`.
     pub fn as_seconds_f64(self) -> f64 {
-        self.secs as f64 + self.nanos as f64 / NANOS_PER_SEC as f64
+        // Use components of the same sign to avoid cancellation near zero.
+        self.num_seconds() as f64 + self.subsec_nanos() as f64 / NANOS_PER_SEC as f64
     }
 
     /// Returns the fractional number of seconds in the `TimeDelta`.
     pub fn as_seconds_f32(self) -> f32 {
-        self.secs as f32 + self.nanos as f32 / NANOS_PER_SEC as f32
+        self.num_seconds() as f32 + self.subsec_nanos() as f32 / NANOS_PER_SEC as f32
     }
 
     /// Returns the total number of whole milliseconds in the `TimeDelta`.
@@ -404,7 +405,7 @@ impl TimeDelta {
         TimeDelta::new(secs, nanos as u32)
     }
 
-    /// Multiply a `TimeDelta` with a i32, returning `None` if overflow occurred.
+    /// Multiplies a `TimeDelta` by an `i32`, returning `None` if the result is out of range.
     #[must_use]
     pub const fn checked_mul(&self, rhs: i32) -> Option<TimeDelta> {
         // Multiply nanoseconds as i64, because it cannot overflow that way.
@@ -412,30 +413,32 @@ impl TimeDelta {
         let (extra_secs, nanos) = div_mod_floor_64(total_nanos, NANOS_PER_SEC as i64);
         // Multiply seconds as i128 to prevent overflow
         let secs: i128 = self.secs as i128 * rhs as i128 + extra_secs as i128;
-        if secs <= i64::MIN as i128 || secs >= i64::MAX as i128 {
+        // Check before narrowing. The constructor also checks nanoseconds at both bounds.
+        if secs < MIN.secs as i128 || secs > MAX.secs as i128 {
             return None;
-        };
-        Some(TimeDelta { secs: secs as i64, nanos: nanos as i32 })
+        }
+        TimeDelta::new(secs as i64, nanos as u32)
     }
 
-    /// Divide a `TimeDelta` with a i32, returning `None` if dividing by 0.
+    /// Divides a `TimeDelta` by an `i32`, returning `None` for a zero divisor.
+    /// Fractional nanoseconds are truncated toward zero.
     #[must_use]
     pub const fn checked_div(&self, rhs: i32) -> Option<TimeDelta> {
         if rhs == 0 {
             return None;
         }
-        let secs = self.secs / rhs as i64;
-        let carry = self.secs % rhs as i64;
-        let extra_nanos = carry * NANOS_PER_SEC as i64 / rhs as i64;
-        let nanos = self.nanos / rhs + extra_nanos as i32;
-
-        let (secs, nanos) = match nanos {
-            i32::MIN..=-1 => (secs - 1, nanos + NANOS_PER_SEC),
-            NANOS_PER_SEC..=i32::MAX => (secs + 1, nanos - NANOS_PER_SEC),
-            _ => (secs, nanos),
-        };
-
-        Some(TimeDelta { secs, nanos })
+        let divisor = rhs as i64;
+        let seconds = self.num_seconds();
+        let secs = seconds / divisor;
+        // Combine the signed remainder and fraction before truncating. The remainder
+        // is smaller than the i32 divisor in magnitude, so it fits in i64 nanoseconds.
+        let remainder = (seconds % divisor) * NANOS_PER_SEC as i64 + self.subsec_nanos() as i64;
+        let nanos = (remainder / divisor) as i32;
+        if nanos < 0 {
+            Some(TimeDelta { secs: secs - 1, nanos: nanos + NANOS_PER_SEC })
+        } else {
+            Some(TimeDelta { secs, nanos })
+        }
     }
 
     /// Returns the `TimeDelta` as an absolute (non-negative) value.
@@ -826,6 +829,7 @@ mod tests {
         assert_eq!(TimeDelta::milliseconds(-500).as_seconds_f64(), -0.5);
         assert_eq!(TimeDelta::milliseconds(1_500).as_seconds_f64(), 1.5);
         assert_eq!(TimeDelta::milliseconds(-1_500).as_seconds_f64(), -1.5);
+        assert_eq!(TimeDelta::nanoseconds(-1).as_seconds_f64(), -1e-9);
     }
 
     #[test]
@@ -839,6 +843,7 @@ mod tests {
         assert_eq!(TimeDelta::milliseconds(-500).as_seconds_f32(), -0.5);
         assert_eq!(TimeDelta::milliseconds(1_500).as_seconds_f32(), 1.5);
         assert_eq!(TimeDelta::milliseconds(-1_500).as_seconds_f32(), -1.5);
+        assert_eq!(TimeDelta::nanoseconds(-1).as_seconds_f32(), -1e-9);
     }
 
     #[test]
@@ -1238,6 +1243,18 @@ mod tests {
     }
 
     #[test]
+    fn test_checked_mul_bounds() {
+        let half = TimeDelta::MAX / 2;
+        let ns = TimeDelta::nanoseconds(1);
+        for (limit, factor) in [(TimeDelta::MAX, 2), (TimeDelta::MIN, -2)] {
+            assert_eq!(limit.checked_mul(2), None);
+            assert_eq!(half.checked_mul(factor), Some(limit));
+            assert_eq!((half + ns).checked_mul(factor), None);
+            assert_eq!((half - ns).checked_mul(factor), Some(limit - ns * factor));
+        }
+    }
+
+    #[test]
     fn test_duration_abs() {
         let milliseconds = |ms| TimeDelta::try_milliseconds(ms).unwrap();
 
@@ -1310,6 +1327,26 @@ mod tests {
         );
         assert_eq!(TimeDelta::try_seconds(-4).unwrap() / 3, TimeDelta::nanoseconds(-1_333_333_333));
         assert_eq!(TimeDelta::try_seconds(-4).unwrap() / -3, TimeDelta::nanoseconds(1_333_333_333));
+    }
+
+    #[test]
+    fn test_checked_div_truncates_once() {
+        // Use a wider, single-unit reference even for values outside the i64 nanosecond range.
+        let nanos = |d: TimeDelta| i128::from(d.secs) * 1_000_000_000 + i128::from(d.nanos);
+        for duration in [
+            TimeDelta::nanoseconds(1_000_000_002),
+            TimeDelta::nanoseconds(2),
+            TimeDelta::seconds(3) - TimeDelta::nanoseconds(1),
+            TimeDelta::MAX,
+        ] {
+            for value in [duration, -duration] {
+                for divisor in [3, -3, i32::MIN, i32::MAX] {
+                    let quotient = value.checked_div(divisor).unwrap();
+                    assert_eq!(nanos(quotient), nanos(value) / i128::from(divisor));
+                    assert!((0..1_000_000_000).contains(&quotient.nanos));
+                }
+            }
+        }
     }
 
     #[test]
@@ -1447,7 +1484,10 @@ mod tests {
     }
 
     #[test]
-    #[cfg(feature = "rkyv-validation")]
+    #[cfg(all(
+        feature = "rkyv-validation",
+        any(feature = "rkyv", feature = "rkyv-16", feature = "rkyv-32", feature = "rkyv-64")
+    ))]
     fn test_rkyv_validation() {
         let duration = TimeDelta::try_seconds(1).unwrap();
         let bytes = rkyv::to_bytes::<_, 16>(&duration).unwrap();

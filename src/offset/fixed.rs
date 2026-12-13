@@ -10,7 +10,7 @@ use core::str::FromStr;
 use rkyv::{Archive, Deserialize, Serialize};
 
 use super::{MappedLocalTime, Offset, TimeZone};
-use crate::format::{OUT_OF_RANGE, ParseError, scan};
+use crate::format::{OUT_OF_RANGE, OffsetPrecision, ParseError, TOO_LONG, scan};
 use crate::naive::{NaiveDate, NaiveDateTime};
 
 /// The time zone with fixed offset, from UTC-23:59:59 to UTC+23:59:59.
@@ -24,9 +24,9 @@ use crate::naive::{NaiveDate, NaiveDateTime};
     any(feature = "rkyv", feature = "rkyv-16", feature = "rkyv-32", feature = "rkyv-64"),
     derive(Archive, Deserialize, Serialize),
     archive(compare(PartialEq)),
-    archive_attr(derive(Clone, Copy, PartialEq, Eq, Hash, Debug))
+    archive_attr(derive(Clone, Copy, PartialEq, Eq, Hash, Debug)),
+    cfg_attr(feature = "rkyv-validation", archive(check_bytes))
 )]
-#[cfg_attr(feature = "rkyv-validation", archive(check_bytes))]
 pub struct FixedOffset {
     local_minus_utc: i32,
 }
@@ -115,11 +115,21 @@ impl FixedOffset {
     }
 }
 
-/// Parsing a `str` into a `FixedOffset` uses the format [`%z`](crate::format::strftime).
+/// Accepts [`%z`](crate::format::strftime) offsets and the optional `:SS` suffix
+/// printed by `Display` for offsets with sub-minute precision.
 impl FromStr for FixedOffset {
     type Err = ParseError;
     fn from_str(s: &str) -> Result<Self, Self::Err> {
-        let (_, offset) = scan::timezone_offset(s, scan::colon_or_space, false, false, true)?;
+        let (rest, offset) = scan::timezone_offset(
+            s,
+            scan::colon_or_space,
+            false,
+            OffsetPrecision::OptionalSeconds,
+            true,
+        )?;
+        if !rest.trim_start().is_empty() {
+            return Err(TOO_LONG);
+        }
         Self::east_opt(offset).ok_or(OUT_OF_RANGE)
     }
 }
@@ -244,7 +254,10 @@ mod tests {
     }
 
     #[test]
-    #[cfg(feature = "rkyv-validation")]
+    #[cfg(all(
+        feature = "rkyv-validation",
+        any(feature = "rkyv", feature = "rkyv-16", feature = "rkyv-32", feature = "rkyv-64")
+    ))]
     fn test_rkyv_validation() {
         let offset = FixedOffset::from_str("-0500").unwrap();
         let bytes = rkyv::to_bytes::<_, 4>(&offset).unwrap();

@@ -96,9 +96,9 @@ mod tests;
     any(feature = "rkyv", feature = "rkyv-16", feature = "rkyv-32", feature = "rkyv-64"),
     derive(Archive, Deserialize, Serialize),
     archive(compare(PartialEq, PartialOrd)),
-    archive_attr(derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug, Hash))
+    archive_attr(derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug, Hash)),
+    cfg_attr(feature = "rkyv-validation", archive(check_bytes))
 )]
-#[cfg_attr(feature = "rkyv-validation", archive(check_bytes))]
 pub struct NaiveDate {
     yof: NonZeroI32, // (year << 13) | of
 }
@@ -613,7 +613,7 @@ impl NaiveDate {
     /// assert_eq!(
     ///     NaiveDate::from_ymd_opt(2014, 1, 1)
     ///         .unwrap()
-    ///         .checked_sub_months(Months::new(core::i32::MAX as u32 + 1)),
+    ///         .checked_sub_months(Months::new(i32::MAX as u32 + 1)),
     ///     None
     /// );
     /// ```

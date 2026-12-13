@@ -1,0 +1,12 @@
+[package]
+name = "chrono-consumer-compat"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+async-graphql = { version = "=7.2.1", default-features = false, features = ["chrono"] }
+chrono = { version = "=0.4.46", features = ["serde"] }
+serde_json = "1"
+sqlx = { version = "0.9", default-features = false, features = ["chrono", "postgres", "runtime-tokio"] }
+tokio = { version = "1", features = ["macros", "rt"] }

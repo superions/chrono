@@ -1,0 +1,14 @@
+[package]
+name = "chrono-archive-compat"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+[features]
+rkyv-16 = ["chrono/rkyv-16"]
+rkyv-32 = ["chrono/rkyv-32"]
+rkyv-64 = ["chrono/rkyv-64"]
+
+[dependencies]
+chrono = { version = "=0.4.46", features = ["rkyv-validation"] }
+rkyv = { version = "0.7.43", default-features = false, features = ["validation"] }

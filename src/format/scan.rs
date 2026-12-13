@@ -5,7 +5,7 @@
  * Various scanning routines for the parser.
  */
 
-use super::{INVALID, OUT_OF_RANGE, ParseResult, TOO_SHORT};
+use super::{INVALID, OUT_OF_RANGE, OffsetPrecision, ParseResult, TOO_SHORT};
 use crate::Weekday;
 
 /// Tries to parse the non-negative number from `min` to `max` digits.
@@ -191,8 +191,8 @@ pub(crate) fn colon_or_space(s: &str) -> ParseResult<&str> {
 /// The `consume_colon` function is used to parse a mandatory or optional `:`
 /// separator between hours offset and minutes offset.
 ///
-/// The `allow_missing_minutes` flag allows the timezone minutes offset to be
-/// missing from `s`.
+/// Minutes are required unless `precision` is `OptionalMinutes`. `OptionalSeconds`
+/// additionally accepts the `:SS` suffix emitted by `FixedOffset`.
 ///
 /// The `allow_tz_minus_sign` flag allows the timezone offset negative character
 /// to also be `−` MINUS SIGN (U+2212) in addition to the typical
@@ -204,7 +204,7 @@ pub(crate) fn timezone_offset<F>(
     mut s: &str,
     mut consume_colon: F,
     allow_zulu: bool,
-    allow_missing_minutes: bool,
+    precision: OffsetPrecision,
     allow_tz_minus_sign: bool,
 ) -> ParseResult<(&str, i32)>
 where
@@ -264,7 +264,7 @@ where
             (b'6'..=b'9', b'0'..=b'9') => return Err(OUT_OF_RANGE),
             _ => return Err(INVALID),
         }
-    } else if allow_missing_minutes {
+    } else if precision == OffsetPrecision::OptionalMinutes {
         0
     } else {
         return Err(TOO_SHORT);
@@ -275,7 +275,17 @@ where
         _ => return Err(TOO_SHORT),
     };
 
-    let seconds = hours * 3600 + minutes * 60;
+    let mut seconds = hours * 3600 + minutes * 60;
+    if precision == OffsetPrecision::OptionalSeconds {
+        if let Some(tail) = s.strip_prefix(':') {
+            // Leave other text untouched for parse_and_remainder and following items.
+            if let Ok((rest, value @ 0..=59)) = number(tail, 2, 2) {
+                seconds += value as i32;
+                s = rest;
+            }
+        }
+    }
+    // Apply the sign last so that -00:00:30 remains negative.
     Ok((s, if negative { -seconds } else { seconds }))
 }
 
@@ -316,7 +326,7 @@ pub(super) fn timezone_offset_2822(s: &str) -> ParseResult<(&str, i32)> {
         }
         Err(INVALID)
     } else {
-        timezone_offset(s, |s| Ok(s), false, false, false)
+        timezone_offset(s, |s| Ok(s), false, OffsetPrecision::Minutes, false)
     }
 }
 
