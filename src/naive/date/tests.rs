@@ -919,7 +919,10 @@ const YEAR_FLAGS: [(i32, YearFlags, Weekday); 14] = [
 ];
 
 #[test]
-#[cfg(feature = "rkyv-validation")]
+#[cfg(all(
+    feature = "rkyv-validation",
+    any(feature = "rkyv", feature = "rkyv-16", feature = "rkyv-32", feature = "rkyv-64")
+))]
 fn test_rkyv_validation() {
     let date_min = NaiveDate::MIN;
     let bytes = rkyv::to_bytes::<_, 4>(&date_min).unwrap();

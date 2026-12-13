@@ -85,6 +85,13 @@ jobs:
         shell: bash
         env:
           RUSTFLAGS: "-D warnings"
+      - name: Check standalone and width-specific archive validation
+        run: |
+          cargo test --lib --features rkyv-validation
+          cargo check --lib --no-default-features --features rkyv-validation
+          for width in rkyv rkyv-16 rkyv-32 rkyv-64; do
+            cargo test --lib --features "$width,rkyv-validation" rkyv
+          done
       - run: cargo test --no-default-features
       - run: cargo test --no-default-features --features=alloc
       - run: cargo test --no-default-features --features=unstable-locales

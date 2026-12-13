@@ -393,7 +393,10 @@ fn test_and_timezone_min_max_dates() {
 }
 
 #[test]
-#[cfg(feature = "rkyv-validation")]
+#[cfg(all(
+    feature = "rkyv-validation",
+    any(feature = "rkyv", feature = "rkyv-16", feature = "rkyv-32", feature = "rkyv-64")
+))]
 fn test_rkyv_validation() {
     let dt_min = NaiveDateTime::MIN;
     let bytes = rkyv::to_bytes::<_, 12>(&dt_min).unwrap();
