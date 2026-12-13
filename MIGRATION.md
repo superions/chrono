@@ -7,12 +7,50 @@ own edition.
 
 ## Dependency boundaries
 
-A library that exposes Chrono 0.4 values still requires 0.4. Check for duplicate
-versions with `cargo tree -d` and inspect the users of each with `cargo tree -i`.
-Coordinate upgrades across SQL, GraphQL, scheduling and other public boundaries.
-Keep a 0.4 adapter at any boundary still using those types. Convert through typed
-fields or a documented interchange format and test for loss of offset, fractional
-precision and leap-second information.
+### Applications with 0.4 dependencies
+
+Rust treats timestamps from two independently compiled versions as distinct
+types. For applications whose dependencies use the shared API, the opt-in
+[`chrono` 0.4 bridge](compat/chrono-04/src/lib.rs) re-exports the 0.5 types
+directly. There is one implementation and no timestamp conversion. This
+uses Cargo's [semver trick](https://doc.rust-lang.org/cargo/reference/resolver.html#version-incompatibility-hazards).
+The bridge is unpublished and requires the same compiler as 0.5.
+
+At the **application workspace root**, replace both `<revision>` placeholders
+with the same reviewed full Git commit. Single packages use `[dependencies]`
+in place of `[workspace.dependencies]`. Keep the version selectors so Cargo
+can distinguish both packages in the same repository.
+
+```toml
+[workspace.dependencies]
+chrono = { version = "=0.5.0-alpha.1", git = "https://github.com/superions/chrono.git", rev = "<revision>", features = ["serde"] }
+
+[patch.crates-io]
+chrono = { version = "=0.4.47", git = "https://github.com/superions/chrono.git", rev = "<revision>" }
+```
+
+1. Resolve in an isolated checkout. Inspect the lock diff and `cargo tree -d`.
+   Expect exactly `chrono 0.4.47+bridge.1` and `chrono 0.5.0-alpha.1` from
+   the same commit. The former depends only on the latter. Reject any
+   additional Chrono implementation, unused patch or registry fallback.
+   Review the source identity and license of both packages in audit and
+   distribution tooling. Both are covered by the repository's LICENSE.txt.
+2. Check each dependency's feature requests. The bridge enables `num-traits`
+   for the old conversion traits and forwards the [listed features](compat/chrono-04/Cargo.toml).
+   It does not restore removed APIs, archive support, or the old compiler
+   minimum. If a dependency needs those, keep the application on 0.4 until
+   it can migrate. Never read old archives through this bridge.
+3. Run all application checks with the resolved lock. Exercise actual storage,
+   wire and scheduling boundaries. See [the executable example](ci/downstream/src/main.rs)
+   for SQLx, async-graphql and cron. Run `bash ci/check-downstream.sh`
+   with `DATABASE_URL` pointing to an isolated PostgreSQL test database.
+4. Remove the patch once `cargo tree -i chrono@0.4.47` has no remaining
+   consumers. Keep the original manifests and lock revision available for
+   rollback until persisted data has been read successfully by both builds.
+
+For applications adopting 0.5 without any 0.4 dependencies, omit the patch.
+The [wire fixture](ci/compat/src/main.rs) separately exercises data exchange
+with the original 0.4.46 implementation, including leap seconds.
 
 ## Features and APIs
 

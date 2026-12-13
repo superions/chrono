@@ -1,0 +1,24 @@
+[package]
+name = "chrono"
+version = "0.4.47+bridge.1"
+description = "Opt-in 0.4 type bridge to the unpublished Chrono 0.5 implementation"
+edition = "2024"
+rust-version = "1.85"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/superions/chrono"
+publish = false
+
+[dependencies]
+chrono05 = { package = "chrono", path = "../..", default-features = false, features = ["num-traits"] }
+
+[features]
+default = ["clock", "std", "wasmbind"]
+alloc = ["chrono05/alloc"]
+std = ["chrono05/std"]
+clock = ["chrono05/clock"]
+now = ["chrono05/now"]
+serde = ["chrono05/serde"]
+arbitrary = ["chrono05/arbitrary"]
+defmt = ["chrono05/defmt"]
+unstable-locales = ["chrono05/unstable-locales"]
+wasmbind = ["chrono05/wasmbind"]

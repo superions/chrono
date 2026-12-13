@@ -1,0 +1,17 @@
+[package]
+name = "chrono-downstream"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+async-graphql = { version = "=7.2.1", default-features = false, features = ["chrono"] }
+chrono = { path = "../..", features = ["serde"] }
+chrono04 = { package = "chrono", version = "=0.4.47" }
+cron = "=0.17.0"
+serde_json = "1"
+sqlx = { version = "=0.9.1", default-features = false, features = ["chrono", "postgres", "sqlite", "runtime-tokio"] }
+tokio = { version = "1", features = ["macros", "rt"] }
+
+[patch.crates-io]
+chrono = { path = "../../compat/chrono-04" }

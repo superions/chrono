@@ -2,6 +2,8 @@
 
 This independent development branch targets Rust 2024. The crate is unpublished.
 See [migration from 0.4](MIGRATION.md) for breaking changes and archive migration.
+Applications that use the common API with 0.4 dependencies can evaluate the
+[optional type bridge](MIGRATION.md#applications-with-04-dependencies).
 The original [maintenance notice](https://github.com/chronotope/chrono/issues/1768)
 and [RustSec advisory](https://rustsec.org/advisories/RUSTSEC-2026-0543.html)
 apply to the upstream crate.

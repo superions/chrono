@@ -182,6 +182,37 @@ jobs:
         env:
           RUSTDOCFLAGS: "-D warnings --cfg docsrs"
 
+  downstream:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432/tcp
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            compat/chrono-04
+            ci/downstream
+      - run: cargo fmt --manifest-path compat/chrono-04/Cargo.toml --check
+      - run: cargo fmt --manifest-path ci/downstream/Cargo.toml --check
+      - run: cargo check --manifest-path compat/chrono-04/Cargo.toml --no-default-features
+      - run: cargo clippy --manifest-path ci/downstream/Cargo.toml -- -D warnings
+      - name: Pass native timestamps through GraphQL, cron, PostgreSQL and SQLite
+        env:
+          DATABASE_URL: postgres://postgres:postgres@localhost:${{ job.services.postgres.ports[5432] }}/postgres
+        run: bash ci/check-downstream.sh
+
   package:
     runs-on: ubuntu-latest
     steps:
