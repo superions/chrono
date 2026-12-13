@@ -41,6 +41,11 @@ js-sys = { version = "0.3", optional = true }       # contains FFI bindings for 
 [target.'cfg(windows)'.dependencies]
 windows-link = { version = "0.2", optional = true }
 
+# MSVC links the firmware logging markers even when no log statement runs.
+# The host test backend supplies them without requiring an embedded linker script.
+[target.'cfg(windows)'.dev-dependencies]
+defmt = { version = "1.0.1", features = ["unstable-test"] }
+
 [target.'cfg(unix)'.dependencies]
 iana-time-zone = { version = "0.1.45", optional = true, features = ["fallback"] }
 
