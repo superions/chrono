@@ -540,6 +540,15 @@ where
                                     Item::Space(_) => trim_after = true,
                                     #[cfg(feature = "alloc")]
                                     Item::OwnedSpace(_) => trim_after = true,
+                                    // Fractions may be omitted before a literal colon.
+                                    // A zone name can itself begin with a colon.
+                                    Item::Fixed(
+                                        Nanosecond | Nanosecond3 | Nanosecond6 | Nanosecond9
+                                        | TimezoneName,
+                                    ) => {
+                                        precision = OffsetPrecision::Minutes;
+                                        break;
+                                    }
                                     Item::Literal(lit) if lit.starts_with(':') => {
                                         precision = OffsetPrecision::Minutes;
                                         break;
@@ -1748,6 +1757,12 @@ mod tests {
         parse(&mut p, "+01:30:12:34", StrftimeItems::new("%::z:%H:%M")).unwrap();
         assert_eq!(p.offset(), Some(5400));
         assert_eq!(p.minute(), Some(34));
+        for fmt in ["%::z%.f:%S", "%::z%.3f:%S", "%::z%.6f:%S", "%::z%.9f:%S"] {
+            let mut p = Parsed::new();
+            parse(&mut p, "+01:30:45", StrftimeItems::new(fmt)).unwrap();
+            assert_eq!(p.offset(), Some(5400));
+            assert_eq!(p.second(), Some(45));
+        }
         let mut p = Parsed::new();
         let tail = parse_and_remainder(&mut p, "+01:30:tail", StrftimeItems::new("%::z"));
         assert_eq!(tail, Ok(":tail"));

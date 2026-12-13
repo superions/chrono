@@ -234,9 +234,10 @@ pub enum Fixed {
     /// Offset from the local time to UTC with seconds (`+09:00:00` or `-04:00:00` or `+00:00:00`).
     ///
     /// Accepts the same hour and minute fields as [`TimezoneOffsetColon`](#variant.TimezoneOffsetColon)
-    /// with an optional `:SS` suffix. A literal colon immediately following the offset in the
-    /// format belongs to the next field, so `%::z:%S` still parses `+01:30:45` as a
-    /// 90-minute offset followed by the second 45.
+    /// with an optional `:SS` suffix. A following colon, optional fraction or zone name
+    /// takes priority over offset seconds, even after optional whitespace. For example,
+    /// `%::z:%S` reads `+01:30:45` as a 90-minute offset followed by second 45.
+    /// Use a distinct separator such as `%::z/%S` to include both kinds of seconds.
     TimezoneOffsetDoubleColon,
     /// Offset from the local time to UTC without minutes (`+09` or `-04` or `+00`).
     ///
