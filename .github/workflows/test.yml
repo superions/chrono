@@ -199,3 +199,43 @@ jobs:
       - run: cargo +nightly doc ${{ env.ALL_NON_EXCLUSIVE_FEATURES }} --no-deps
         env:
           RUSTDOCFLAGS: "-D warnings --cfg docsrs"
+
+  compatibility:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432/tcp
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            ci/compat
+            ci/archives
+      - name: Read and write archives across 0.4.46 and this checkout
+        run: bash ci/check-archives.sh
+      - name: Check Serde, GraphQL and PostgreSQL on both versions
+        env:
+          DATABASE_URL: postgres://postgres:postgres@localhost:${{ job.services.postgres.ports[5432] }}/postgres
+        run: |
+          cargo run --manifest-path ci/compat/Cargo.toml
+          cargo run --manifest-path ci/compat/Cargo.toml --config "patch.crates-io.chrono.path='$PWD'"
+
+  package:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: taiki-e/install-action@cargo-semver-checks
+      - name: Check the default public API against the release
+        run: cargo semver-checks --baseline-version 0.4.46 --default-features
+      - name: Verify the packaged library without publishing
+        run: cargo package
