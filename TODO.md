@@ -27,7 +27,13 @@ combined candidate. A later regression reopens the affected item.
 
 ## Work packages
 
-- [ ] **P1-01 — Establish the baseline.**
+The [fork review](https://github.com/superions/chrono/pull/1) contains the
+baseline and [item-by-item triage](https://github.com/superions/chrono/pull/1#issuecomment-7674851256).
+Standalone validation and archive interchange pass for all three widths.
+The rkyv 0.7 advisory still blocks P1-04 and final qualification. Independent
+human review of the final candidate is outstanding.
+
+- [x] **P1-01 — Establish the baseline.**
 
   The integrator verifies the
   [0.4.46 package](https://crates.io/crates/chrono/0.4.46) against its registry
@@ -41,7 +47,7 @@ combined candidate. A later regression reopens the affected item.
   toolchains, dependency resolution and affected targets in the fork review.
   Reuse verified results for unchanged inputs.
 
-- [ ] **P1-02 — Triage upstream work and existing forks (after P1-01).**
+- [x] **P1-02 — Triage upstream work and existing forks (after P1-01).**
 
   The backlog reviewer takes a dated snapshot of open upstream
   [issues](https://github.com/chronotope/chrono/issues?q=is%3Aissue+is%3Aopen)
@@ -61,7 +67,7 @@ combined candidate. A later regression reopens the affected item.
   gains an accepted fix. Keep sensitive security details out of public
   discussions.
 
-- [ ] **P1-03 — Restore reliable CI (after P1-01).**
+- [x] **P1-03 — Restore reliable CI (after P1-01).**
 
   The CI owner repairs
   [tests](.github/workflows/test.yml), [lint](.github/workflows/lint.yml)
@@ -97,7 +103,7 @@ combined candidate. A later regression reopens the affected item.
   P1-04 open and present the impact on existing archives, users and compiler
   support for a separate decision.
 
-- [ ] **P1-05 — Correct bounded arithmetic and parsing defects (after P1-02).**
+- [x] **P1-05 — Correct bounded arithmetic and parsing defects (after P1-02).**
 
   The correctness reviewer starts with [TimeDelta](src/time_delta.rs).
   Verify that `TimeDelta::MAX.checked_mul(2)` returns `None` and that valid
@@ -110,7 +116,7 @@ combined candidate. A later regression reopens the affected item.
   Keep fixes separate. Each accepted correction needs a regression case
   that fails on the baseline and passes with the fix.
 
-- [ ] **P1-06 — Align local time behavior across platforms (after P1-02).**
+- [x] **P1-06 — Align local time behavior across platforms (after P1-02).**
 
   The time zone reviewer compares [Unix](src/offset/local/tz_info),
   [Windows](src/offset/local/windows.rs) and the [shared local time tests](src/offset/local/mod.rs).
