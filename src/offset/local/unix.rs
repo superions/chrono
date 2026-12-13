@@ -161,8 +161,6 @@ impl Cache {
             };
         }
 
-        // we pass through the year as the year of a local point in time must either be valid in that locale, or
-        // the entire time was skipped in which case we will return MappedLocalTime::None anyway.
         self.zone
             .find_local_time_type_from_local(d)
             .expect("unable to select local time type")

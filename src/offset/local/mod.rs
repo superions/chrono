@@ -231,7 +231,7 @@ impl Ord for Transition {
     }
 }
 
-// Calculate the time in UTC given a local time and transitions.
+// Find the offsets for a local time given Windows transition data.
 // `transitions` must be sorted.
 #[cfg(windows)]
 fn lookup_with_dst_transitions(
@@ -239,13 +239,8 @@ fn lookup_with_dst_transitions(
     dt: NaiveDateTime,
 ) -> MappedLocalTime<FixedOffset> {
     for t in transitions.iter() {
-        // A transition can result in the wall clock time going forward (creating a gap) or going
-        // backward (creating a fold). We are interested in the earliest and latest wall time of the
-        // transition, as this are the times between which `dt` does may not exist or is ambiguous.
-        //
-        // It is no problem if the transition times falls a couple of hours inside the buffer
-        // space around the `NaiveDateTime` range (although it is very theoretical to have a
-        // transition at midnight around `NaiveDate::(MIN|MAX)`.
+        // The new offset applies from the instant of the transition. The corresponding
+        // gap or fold includes the earlier wall time and excludes the later one.
         let (offset_min, offset_max) =
             match t.offset_after.local_minus_utc() > t.offset_before.local_minus_utc() {
                 true => (t.offset_before, t.offset_after),
@@ -256,19 +251,12 @@ fn lookup_with_dst_transitions(
 
         if dt < wall_earliest {
             return MappedLocalTime::Single(t.offset_before);
-        } else if dt <= wall_latest {
-            return match t.offset_after.local_minus_utc().cmp(&t.offset_before.local_minus_utc()) {
-                Ordering::Equal => MappedLocalTime::Single(t.offset_before),
-                Ordering::Less => MappedLocalTime::Ambiguous(t.offset_before, t.offset_after),
-                Ordering::Greater => {
-                    if dt == wall_earliest {
-                        MappedLocalTime::Single(t.offset_before)
-                    } else if dt == wall_latest {
-                        MappedLocalTime::Single(t.offset_after)
-                    } else {
-                        MappedLocalTime::None
-                    }
-                }
+        }
+        if dt < wall_latest {
+            return if t.offset_after == offset_max {
+                MappedLocalTime::None
+            } else {
+                MappedLocalTime::Ambiguous(t.offset_before, t.offset_after)
             };
         }
     }
@@ -389,7 +377,7 @@ mod tests {
             Transition::new(ymdhms(2023, 10, 29, 3, 0, 0), dst, std),
         ];
         compare_lookup(&transitions, 2023, 3, 26, 1, 0, 0, MappedLocalTime::Single(std));
-        compare_lookup(&transitions, 2023, 3, 26, 2, 0, 0, MappedLocalTime::Single(std));
+        compare_lookup(&transitions, 2023, 3, 26, 2, 0, 0, MappedLocalTime::None);
         compare_lookup(&transitions, 2023, 3, 26, 2, 30, 0, MappedLocalTime::None);
         compare_lookup(&transitions, 2023, 3, 26, 3, 0, 0, MappedLocalTime::Single(dst));
         compare_lookup(&transitions, 2023, 3, 26, 4, 0, 0, MappedLocalTime::Single(dst));
@@ -397,7 +385,7 @@ mod tests {
         compare_lookup(&transitions, 2023, 10, 29, 1, 0, 0, MappedLocalTime::Single(dst));
         compare_lookup(&transitions, 2023, 10, 29, 2, 0, 0, MappedLocalTime::Ambiguous(dst, std));
         compare_lookup(&transitions, 2023, 10, 29, 2, 30, 0, MappedLocalTime::Ambiguous(dst, std));
-        compare_lookup(&transitions, 2023, 10, 29, 3, 0, 0, MappedLocalTime::Ambiguous(dst, std));
+        compare_lookup(&transitions, 2023, 10, 29, 3, 0, 0, MappedLocalTime::Single(std));
         compare_lookup(&transitions, 2023, 10, 29, 4, 0, 0, MappedLocalTime::Single(std));
 
         // std transition before dst transition
@@ -411,11 +399,11 @@ mod tests {
         compare_lookup(&transitions, 2023, 3, 24, 1, 0, 0, MappedLocalTime::Single(dst));
         compare_lookup(&transitions, 2023, 3, 24, 2, 0, 0, MappedLocalTime::Ambiguous(dst, std));
         compare_lookup(&transitions, 2023, 3, 24, 2, 30, 0, MappedLocalTime::Ambiguous(dst, std));
-        compare_lookup(&transitions, 2023, 3, 24, 3, 0, 0, MappedLocalTime::Ambiguous(dst, std));
+        compare_lookup(&transitions, 2023, 3, 24, 3, 0, 0, MappedLocalTime::Single(std));
         compare_lookup(&transitions, 2023, 3, 24, 4, 0, 0, MappedLocalTime::Single(std));
 
         compare_lookup(&transitions, 2023, 10, 27, 1, 0, 0, MappedLocalTime::Single(std));
-        compare_lookup(&transitions, 2023, 10, 27, 2, 0, 0, MappedLocalTime::Single(std));
+        compare_lookup(&transitions, 2023, 10, 27, 2, 0, 0, MappedLocalTime::None);
         compare_lookup(&transitions, 2023, 10, 27, 2, 30, 0, MappedLocalTime::None);
         compare_lookup(&transitions, 2023, 10, 27, 3, 0, 0, MappedLocalTime::Single(dst));
         compare_lookup(&transitions, 2023, 10, 27, 4, 0, 0, MappedLocalTime::Single(dst));
@@ -431,11 +419,11 @@ mod tests {
         compare_lookup(&transitions, 2023, 3, 26, 1, 0, 0, MappedLocalTime::Single(std));
         compare_lookup(&transitions, 2023, 3, 26, 2, 0, 0, MappedLocalTime::Ambiguous(std, dst));
         compare_lookup(&transitions, 2023, 3, 26, 2, 15, 0, MappedLocalTime::Ambiguous(std, dst));
-        compare_lookup(&transitions, 2023, 3, 26, 2, 30, 0, MappedLocalTime::Ambiguous(std, dst));
+        compare_lookup(&transitions, 2023, 3, 26, 2, 30, 0, MappedLocalTime::Single(dst));
         compare_lookup(&transitions, 2023, 3, 26, 3, 0, 0, MappedLocalTime::Single(dst));
 
         compare_lookup(&transitions, 2023, 10, 29, 1, 0, 0, MappedLocalTime::Single(dst));
-        compare_lookup(&transitions, 2023, 10, 29, 2, 0, 0, MappedLocalTime::Single(dst));
+        compare_lookup(&transitions, 2023, 10, 29, 2, 0, 0, MappedLocalTime::None);
         compare_lookup(&transitions, 2023, 10, 29, 2, 15, 0, MappedLocalTime::None);
         compare_lookup(&transitions, 2023, 10, 29, 2, 30, 0, MappedLocalTime::Single(std));
         compare_lookup(&transitions, 2023, 10, 29, 3, 0, 0, MappedLocalTime::Single(std));
@@ -449,7 +437,7 @@ mod tests {
             Transition::new(ymdhms(2023, 10, 27, 2, 30, 0), std, dst),
         ];
         compare_lookup(&transitions, 2023, 3, 24, 1, 0, 0, MappedLocalTime::Single(dst));
-        compare_lookup(&transitions, 2023, 3, 24, 2, 0, 0, MappedLocalTime::Single(dst));
+        compare_lookup(&transitions, 2023, 3, 24, 2, 0, 0, MappedLocalTime::None);
         compare_lookup(&transitions, 2023, 3, 24, 2, 15, 0, MappedLocalTime::None);
         compare_lookup(&transitions, 2023, 3, 24, 2, 30, 0, MappedLocalTime::Single(std));
         compare_lookup(&transitions, 2023, 3, 24, 3, 0, 0, MappedLocalTime::Single(std));
@@ -457,7 +445,7 @@ mod tests {
         compare_lookup(&transitions, 2023, 10, 27, 1, 0, 0, MappedLocalTime::Single(std));
         compare_lookup(&transitions, 2023, 10, 27, 2, 0, 0, MappedLocalTime::Ambiguous(std, dst));
         compare_lookup(&transitions, 2023, 10, 27, 2, 15, 0, MappedLocalTime::Ambiguous(std, dst));
-        compare_lookup(&transitions, 2023, 10, 27, 2, 30, 0, MappedLocalTime::Ambiguous(std, dst));
+        compare_lookup(&transitions, 2023, 10, 27, 2, 30, 0, MappedLocalTime::Single(dst));
         compare_lookup(&transitions, 2023, 10, 27, 3, 0, 0, MappedLocalTime::Single(dst));
 
         // offset stays the same
@@ -474,10 +462,46 @@ mod tests {
         let dst = FixedOffset::east_opt(4 * 60 * 60).unwrap();
         let transitions = [Transition::new(ymdhms(2023, 3, 26, 2, 0, 0), std, dst)];
         compare_lookup(&transitions, 2023, 3, 26, 1, 0, 0, MappedLocalTime::Single(std));
-        compare_lookup(&transitions, 2023, 3, 26, 2, 0, 0, MappedLocalTime::Single(std));
+        compare_lookup(&transitions, 2023, 3, 26, 2, 0, 0, MappedLocalTime::None);
         compare_lookup(&transitions, 2023, 3, 26, 2, 30, 0, MappedLocalTime::None);
         compare_lookup(&transitions, 2023, 3, 26, 3, 0, 0, MappedLocalTime::Single(dst));
         compare_lookup(&transitions, 2023, 3, 26, 4, 0, 0, MappedLocalTime::Single(dst));
+    }
+
+    #[test]
+    #[cfg(windows)]
+    fn test_transition_endpoints() {
+        use crate::LocalResult::{Ambiguous, None, Single};
+        let lower = NaiveDate::from_ymd_opt(2026, 3, 29).unwrap().and_hms_opt(2, 0, 0).unwrap();
+        let upper = lower + crate::TimeDelta::hours(1);
+        let ns = crate::TimeDelta::nanoseconds(1);
+        let std = FixedOffset::east_opt(3600).unwrap();
+        let dst = FixedOffset::east_opt(7200).unwrap();
+        let gap = [Transition::new(lower, std, dst)];
+        let fold = [Transition::new(upper, dst, std)];
+        for (dt, forward, backward) in [
+            (lower - ns, Single(std), Single(dst)),
+            (lower, None, Ambiguous(dst, std)),
+            (lower + ns, None, Ambiguous(dst, std)),
+            (upper - ns, None, Ambiguous(dst, std)),
+            (upper, Single(dst), Single(std)),
+            (upper + ns, Single(dst), Single(std)),
+        ] {
+            for (transitions, expected) in [(&gap, forward), (&fold, backward)] {
+                let result = lookup_with_dst_transitions(transitions, dt);
+                assert_eq!(result, expected);
+                let transition = transitions[0];
+                for offset in [result.earliest(), result.latest()].into_iter().flatten() {
+                    let utc = dt - offset;
+                    let actual = if utc < transition.transition_utc {
+                        transition.offset_before
+                    } else {
+                        transition.offset_after
+                    };
+                    assert_eq!(utc + actual, dt);
+                }
+            }
+        }
     }
 
     #[test]
@@ -502,7 +526,7 @@ mod tests {
         // converted to UTC).
         assert_eq!(
             lookup_with_dst_transitions(&transitions, NaiveDateTime::MAX),
-            MappedLocalTime::Ambiguous(dst, std)
+            MappedLocalTime::Single(std)
         );
 
         // Transition before UTC year end doesn't panic in year of `NaiveDate::MIN`
@@ -524,7 +548,7 @@ mod tests {
         // converted to UTC).
         assert_eq!(
             lookup_with_dst_transitions(&transitions, NaiveDateTime::MIN),
-            MappedLocalTime::Ambiguous(std, dst)
+            MappedLocalTime::Single(dst)
         );
     }
 

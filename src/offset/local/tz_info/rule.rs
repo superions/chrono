@@ -4,7 +4,6 @@ use super::{
     CUMUL_DAY_IN_MONTHS_NORMAL_YEAR, DAY_IN_MONTHS_NORMAL_YEAR, DAYS_PER_WEEK, Error,
     SECONDS_PER_DAY,
 };
-use crate::{Datelike, NaiveDateTime};
 use std::cmp::Ordering;
 
 /// Transition rule
@@ -74,21 +73,6 @@ impl TransitionRule {
             TransitionRule::Fixed(local_time_type) => Ok(local_time_type),
             TransitionRule::Alternate(alternate_time) => {
                 alternate_time.find_local_time_type(unix_time)
-            }
-        }
-    }
-
-    /// Find the local time type associated to the transition rule at the specified Unix time in seconds
-    pub(super) fn find_local_time_type_from_local(
-        &self,
-        local_time: NaiveDateTime,
-    ) -> Result<crate::MappedLocalTime<LocalTimeType>, Error> {
-        match self {
-            TransitionRule::Fixed(local_time_type) => {
-                Ok(crate::MappedLocalTime::Single(*local_time_type))
-            }
-            TransitionRule::Alternate(alternate_time) => {
-                alternate_time.find_local_time_type_from_local(local_time)
             }
         }
     }
@@ -220,123 +204,6 @@ impl AlternateTime {
             };
 
         if is_dst { Ok(&self.dst) } else { Ok(&self.std) }
-    }
-
-    fn find_local_time_type_from_local(
-        &self,
-        local_time: NaiveDateTime,
-    ) -> Result<crate::MappedLocalTime<LocalTimeType>, Error> {
-        // Year must be between i32::MIN + 2 and i32::MAX - 2, year in NaiveDate is always smaller.
-        let current_year = local_time.year();
-        let local_time = local_time.and_utc().timestamp();
-
-        let dst_start_transition_start =
-            self.dst_start.unix_time(current_year, 0) + i64::from(self.dst_start_time);
-        let dst_start_transition_end = self.dst_start.unix_time(current_year, 0)
-            + i64::from(self.dst_start_time)
-            + i64::from(self.dst.ut_offset)
-            - i64::from(self.std.ut_offset);
-
-        let dst_end_transition_start =
-            self.dst_end.unix_time(current_year, 0) + i64::from(self.dst_end_time);
-        let dst_end_transition_end = self.dst_end.unix_time(current_year, 0)
-            + i64::from(self.dst_end_time)
-            + i64::from(self.std.ut_offset)
-            - i64::from(self.dst.ut_offset);
-
-        match self.std.ut_offset.cmp(&self.dst.ut_offset) {
-            Ordering::Equal => Ok(crate::MappedLocalTime::Single(self.std)),
-            Ordering::Less => {
-                if self.dst_start.transition_date(current_year).0
-                    < self.dst_end.transition_date(current_year).0
-                {
-                    // northern hemisphere
-                    // For the DST END transition, the `start` happens at a later timestamp than the `end`.
-                    if local_time <= dst_start_transition_start {
-                        Ok(crate::MappedLocalTime::Single(self.std))
-                    } else if local_time > dst_start_transition_start
-                        && local_time < dst_start_transition_end
-                    {
-                        Ok(crate::MappedLocalTime::None)
-                    } else if local_time >= dst_start_transition_end
-                        && local_time < dst_end_transition_end
-                    {
-                        Ok(crate::MappedLocalTime::Single(self.dst))
-                    } else if local_time >= dst_end_transition_end
-                        && local_time <= dst_end_transition_start
-                    {
-                        Ok(crate::MappedLocalTime::Ambiguous(self.std, self.dst))
-                    } else {
-                        Ok(crate::MappedLocalTime::Single(self.std))
-                    }
-                } else {
-                    // southern hemisphere regular DST
-                    // For the DST END transition, the `start` happens at a later timestamp than the `end`.
-                    if local_time < dst_end_transition_end {
-                        Ok(crate::MappedLocalTime::Single(self.dst))
-                    } else if local_time >= dst_end_transition_end
-                        && local_time <= dst_end_transition_start
-                    {
-                        Ok(crate::MappedLocalTime::Ambiguous(self.std, self.dst))
-                    } else if local_time > dst_end_transition_end
-                        && local_time < dst_start_transition_start
-                    {
-                        Ok(crate::MappedLocalTime::Single(self.std))
-                    } else if local_time >= dst_start_transition_start
-                        && local_time < dst_start_transition_end
-                    {
-                        Ok(crate::MappedLocalTime::None)
-                    } else {
-                        Ok(crate::MappedLocalTime::Single(self.dst))
-                    }
-                }
-            }
-            Ordering::Greater => {
-                if self.dst_start.transition_date(current_year).0
-                    < self.dst_end.transition_date(current_year).0
-                {
-                    // southern hemisphere reverse DST
-                    // For the DST END transition, the `start` happens at a later timestamp than the `end`.
-                    if local_time < dst_start_transition_end {
-                        Ok(crate::MappedLocalTime::Single(self.std))
-                    } else if local_time >= dst_start_transition_end
-                        && local_time <= dst_start_transition_start
-                    {
-                        Ok(crate::MappedLocalTime::Ambiguous(self.dst, self.std))
-                    } else if local_time > dst_start_transition_start
-                        && local_time < dst_end_transition_start
-                    {
-                        Ok(crate::MappedLocalTime::Single(self.dst))
-                    } else if local_time >= dst_end_transition_start
-                        && local_time < dst_end_transition_end
-                    {
-                        Ok(crate::MappedLocalTime::None)
-                    } else {
-                        Ok(crate::MappedLocalTime::Single(self.std))
-                    }
-                } else {
-                    // northern hemisphere reverse DST
-                    // For the DST END transition, the `start` happens at a later timestamp than the `end`.
-                    if local_time <= dst_end_transition_start {
-                        Ok(crate::MappedLocalTime::Single(self.dst))
-                    } else if local_time > dst_end_transition_start
-                        && local_time < dst_end_transition_end
-                    {
-                        Ok(crate::MappedLocalTime::None)
-                    } else if local_time >= dst_end_transition_end
-                        && local_time < dst_start_transition_end
-                    {
-                        Ok(crate::MappedLocalTime::Single(self.std))
-                    } else if local_time >= dst_start_transition_end
-                        && local_time <= dst_start_transition_start
-                    {
-                        Ok(crate::MappedLocalTime::Ambiguous(self.dst, self.std))
-                    } else {
-                        Ok(crate::MappedLocalTime::Single(self.dst))
-                    }
-                }
-            }
-        }
     }
 }
 

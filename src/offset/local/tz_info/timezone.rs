@@ -3,7 +3,7 @@
 use std::fs::{self, File};
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
-use std::{cmp::Ordering, fmt, str};
+use std::{fmt, str};
 
 use super::rule::{AlternateTime, TransitionRule};
 use super::{DAYS_PER_WEEK, Error, SECONDS_PER_DAY, parser};
@@ -218,89 +218,47 @@ impl<'a> TimeZoneRef<'a> {
         &self,
         local_time: NaiveDateTime,
     ) -> Result<crate::MappedLocalTime<LocalTimeType>, Error> {
-        // #TODO: this is wrong as we need 'local_time_to_local_leap_time ?
-        // but ... does the local time even include leap seconds ??
-        // let unix_leap_time = match self.unix_time_to_unix_leap_time(local_time) {
-        //     Ok(unix_leap_time) => unix_leap_time,
-        //     Err(Error::OutOfRange(error)) => return Err(Error::FindLocalTimeType(error)),
-        //     Err(err) => return Err(err),
-        // };
-        let local_leap_time = local_time.and_utc().timestamp();
+        use crate::MappedLocalTime;
 
-        // if we have at least one transition,
-        // we must check _all_ of them, in case of any Overlapping (MappedLocalTime::Ambiguous) or Skipping (MappedLocalTime::None) transitions
-        let offset_after_last = if !self.transitions.is_empty() {
-            let mut prev = self.local_time_types[0];
-
-            for transition in self.transitions {
-                let after_ltt = self.local_time_types[transition.local_time_type_index];
-
-                // the end and start here refers to where the time starts prior to the transition
-                // and where it ends up after. not the temporal relationship.
-                let transition_end =
-                    transition.unix_leap_time.saturating_add(i64::from(after_ltt.ut_offset));
-                let transition_start =
-                    transition.unix_leap_time.saturating_add(i64::from(prev.ut_offset));
-
-                match transition_start.cmp(&transition_end) {
-                    Ordering::Greater => {
-                        // backwards transition, eg from DST to regular
-                        // this means a given local time could have one of two possible offsets
-                        if local_leap_time < transition_end {
-                            return Ok(crate::MappedLocalTime::Single(prev));
-                        } else if local_leap_time >= transition_end
-                            && local_leap_time <= transition_start
-                        {
-                            if prev.ut_offset < after_ltt.ut_offset {
-                                return Ok(crate::MappedLocalTime::Ambiguous(prev, after_ltt));
-                            } else {
-                                return Ok(crate::MappedLocalTime::Ambiguous(after_ltt, prev));
-                            }
-                        }
-                    }
-                    Ordering::Equal => {
-                        // should this ever happen? presumably we have to handle it anyway.
-                        if local_leap_time < transition_start {
-                            return Ok(crate::MappedLocalTime::Single(prev));
-                        } else if local_leap_time == transition_end {
-                            if prev.ut_offset < after_ltt.ut_offset {
-                                return Ok(crate::MappedLocalTime::Ambiguous(prev, after_ltt));
-                            } else {
-                                return Ok(crate::MappedLocalTime::Ambiguous(after_ltt, prev));
-                            }
-                        }
-                    }
-                    Ordering::Less => {
-                        // forwards transition, eg from regular to DST
-                        // this means that times that are skipped are invalid local times
-                        if local_leap_time <= transition_start {
-                            return Ok(crate::MappedLocalTime::Single(prev));
-                        } else if local_leap_time < transition_end {
-                            return Ok(crate::MappedLocalTime::None);
-                        } else if local_leap_time == transition_end {
-                            return Ok(crate::MappedLocalTime::Single(after_ltt));
-                        }
-                    }
+        // A wall time can only come from offsets in the TZif table or its POSIX footer.
+        // Validate each candidate against the UTC lookup so the same transition rules
+        // apply in both directions. TZif transitions occur on whole-second boundaries.
+        let wall = local_time.and_utc().timestamp();
+        let mut bounds: Option<(&LocalTimeType, &LocalTimeType)> = None;
+        let mut consider = |offset: i32| -> Result<(), Error> {
+            // NaiveDateTime timestamps plus or minus any i32 offset fit in i64.
+            let actual = self.find_local_time_type(wall - i64::from(offset))?;
+            if actual.ut_offset == offset {
+                // A larger offset gives an earlier instant. Repeated offsets (e.g.
+                // a change in abbreviation only) describe the same instant.
+                let (earliest, latest) = bounds.get_or_insert((actual, actual));
+                if offset > earliest.ut_offset {
+                    *earliest = actual;
                 }
-
-                // try the next transition, we are fully after this one
-                prev = after_ltt;
+                if offset < latest.ut_offset {
+                    *latest = actual;
+                }
             }
-
-            prev
-        } else {
-            self.local_time_types[0]
+            Ok(())
         };
 
-        if let Some(extra_rule) = self.extra_rule {
-            match extra_rule.find_local_time_type_from_local(local_time) {
-                Ok(local_time_type) => Ok(local_time_type),
-                Err(Error::OutOfRange(error)) => Err(Error::FindLocalTimeType(error)),
-                err => err,
-            }
-        } else {
-            Ok(crate::MappedLocalTime::Single(offset_after_last))
+        for local_type in self.local_time_types {
+            consider(local_type.ut_offset)?;
         }
+        match self.extra_rule {
+            Some(TransitionRule::Fixed(fixed)) => consider(fixed.ut_offset)?,
+            Some(TransitionRule::Alternate(rule)) => {
+                consider(rule.std.ut_offset)?;
+                consider(rule.dst.ut_offset)?;
+            }
+            None => {}
+        }
+
+        Ok(match bounds {
+            None => MappedLocalTime::None,
+            Some((a, b)) if a.ut_offset == b.ut_offset => MappedLocalTime::Single(*a),
+            Some((a, b)) => MappedLocalTime::Ambiguous(*a, *b),
+        })
     }
 
     /// Check time zone inputs
@@ -953,6 +911,81 @@ mod tests {
             Err(Error::FindLocalTimeType(_))
         ));
 
+        Ok(())
+    }
+
+    #[test]
+    fn test_local_transition_boundaries() -> Result<(), Error> {
+        use crate::LocalResult::{Ambiguous, None as Gap, Single};
+        use crate::{NaiveDate, TimeDelta};
+
+        // An explicit transition table and a footer-only zone share the same UTC
+        // transitions. The footer adds its own DST offset, absent from the table.
+        let utc_at_one = |month, day| {
+            NaiveDate::from_ymd_opt(2026, month, day).unwrap().and_hms_opt(1, 0, 0).unwrap()
+        };
+        let start = utc_at_one(3, 29);
+        let end = utc_at_one(10, 25);
+        let std = LocalTimeType::new(3600, false, Some(b"STD"))?;
+        let dst = LocalTimeType::new(7200, true, Some(b"DST"))?;
+        let table = TimeZone::new(
+            vec![
+                Transition::new(start.and_utc().timestamp(), 1),
+                Transition::new(end.and_utc().timestamp(), 0),
+            ],
+            vec![std, dst],
+            vec![],
+            None,
+        )?;
+        let rule = TransitionRule::from_tz_string(b"STD-1DST,M3.5.0/2,M10.5.0/3", false)?;
+        let footer = TimeZone::new(vec![], vec![std], vec![], Some(rule))?;
+        let ns = TimeDelta::nanoseconds(1);
+        let hour = TimeDelta::hours(1);
+        for zone in [table, footer] {
+            for (delta, spring, autumn) in [
+                (hour - ns, Single(std), Single(dst)),
+                (hour, Gap, Ambiguous(dst, std)),
+                (hour + ns, Gap, Ambiguous(dst, std)),
+                (hour + hour - ns, Gap, Ambiguous(dst, std)),
+                (hour + hour, Single(dst), Single(std)),
+                (hour + hour + ns, Single(dst), Single(std)),
+            ] {
+                for (wall, expected) in [(start + delta, spring), (end + delta, autumn)] {
+                    let result = zone.find_local_time_type_from_local(wall)?;
+                    assert_eq!(result, expected, "{wall}");
+                    for ty in [result.earliest(), result.latest()].into_iter().flatten() {
+                        let utc = wall - TimeDelta::seconds(i64::from(ty.offset()));
+                        let actual = zone.find_local_time_type(utc.and_utc().timestamp())?;
+                        assert_eq!(utc + TimeDelta::seconds(i64::from(actual.offset())), wall);
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn test_half_hour_fold_and_unchanged_offset() -> Result<(), Error> {
+        use crate::LocalResult::{Ambiguous, Single};
+        use crate::{NaiveDate, TimeDelta};
+
+        let wall = NaiveDate::from_ymd_opt(1970, 1, 1).unwrap().and_hms_opt(0, 0, 0).unwrap();
+        let before = LocalTimeType::with_offset(1800)?;
+        let after = LocalTimeType::UTC;
+        let zone = TimeZone::new(
+            vec![Transition::new(0, 1), Transition::new(3600, 2)],
+            vec![before, after, LocalTimeType::new(0, false, Some(b"GMT"))?],
+            vec![],
+            None,
+        )?;
+        assert_eq!(zone.find_local_time_type_from_local(wall)?, Ambiguous(before, after));
+        assert_eq!(
+            zone.find_local_time_type_from_local(wall + TimeDelta::minutes(30))?,
+            Single(after)
+        );
+        let renamed = zone.find_local_time_type_from_local(wall + TimeDelta::hours(1))?;
+        assert_eq!(renamed.map(|ty| ty.offset()), Single(0));
+        assert_eq!(TimeZone::fixed(1800)?.find_local_time_type_from_local(wall)?, Single(before));
         Ok(())
     }
 
