@@ -24,9 +24,6 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - run: cargo test ${{ env.ALL_NON_EXCLUSIVE_FEATURES }} --color=always -- --color=always
 
-  # later this may be able to be included with the below
-  # kept separate for now as the following don't compile on 1.60
-  # * arbitrary (requires 1.63 as of v1.3.0)
   rust_msrv:
     strategy:
       matrix:
@@ -38,10 +35,13 @@ jobs:
         with:
           toolchain: "1.62.0"
       - uses: Swatinem/rust-cache@v2
-      # run --lib and --doc to avoid the long running integration tests
-      # which are run elsewhere
-      - run: |
-          cargo check --lib --features unstable-locales,wasmbind,oldtime,clock,winapi,serde
+      # Resolve for Cargo.toml's rust-version without constraining library users.
+      # The stable jobs intentionally resolve current dependencies independently.
+      - name: Resolve MSRV-compatible dependencies
+        run: cargo +stable generate-lockfile
+        env:
+          CARGO_RESOLVER_INCOMPATIBLE_RUST_VERSIONS: fallback
+      - run: cargo +1.62.0 check --locked --lib --features unstable-locales,wasmbind,oldtime,clock,winapi,serde
 
   rust_versions:
     strategy:
