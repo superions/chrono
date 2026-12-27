@@ -1,13 +1,17 @@
 //! Types related to a time zone.
 
-use std::fs::{self, File};
-use std::io::{self, Read};
+use std::fs::File;
+use std::io;
 use std::path::{Path, PathBuf};
 use std::{fmt, str};
 
 use super::rule::{AlternateTime, TransitionRule};
 use super::{DAYS_PER_WEEK, Error, SECONDS_PER_DAY, parser};
 use crate::NaiveDateTime;
+use crate::offset::local::{
+    MAX_TZIF_BYTES, is_safe_relative_tz_path, open_regular_file, read_bounded,
+    read_regular_file_bounded,
+};
 
 /// Time zone
 #[derive(Debug, Clone, Eq, PartialEq)]
@@ -16,6 +20,8 @@ pub(crate) struct TimeZone {
     transitions: Vec<Transition>,
     /// List of local time types (cannot be empty)
     local_time_types: Vec<LocalTimeType>,
+    /// Deduplicated reachable UTC offsets for local-to-UTC lookup
+    unique_offsets: Vec<i32>,
     /// List of leap seconds
     leap_seconds: Vec<LeapSecond>,
     /// Extra transition rule applicable after the last transition
@@ -41,7 +47,10 @@ impl TimeZone {
         }
 
         if tz_string == "localtime" {
-            return Self::from_tz_data(&fs::read("/etc/localtime")?);
+            return Self::from_tz_data(&read_regular_file_bounded(
+                "/etc/localtime",
+                MAX_TZIF_BYTES,
+            )?);
         }
 
         // attributes are not allowed on if blocks in Rust 1.38
@@ -82,15 +91,22 @@ impl TimeZone {
         leap_seconds: Vec<LeapSecond>,
         extra_rule: Option<TransitionRule>,
     ) -> Result<Self, Error> {
-        let new = Self { transitions, local_time_types, leap_seconds, extra_rule };
+        let mut new = Self {
+            transitions,
+            local_time_types,
+            unique_offsets: Vec::new(),
+            leap_seconds,
+            extra_rule,
+        };
         new.as_ref().validate()?;
+        new.unique_offsets =
+            collect_unique_offsets(&new.transitions, &new.local_time_types, &new.extra_rule);
         Ok(new)
     }
 
     /// Construct a time zone from the contents of a time zone file
     fn from_file(file: &mut File) -> Result<Self, Error> {
-        let mut bytes = Vec::new();
-        file.read_to_end(&mut bytes)?;
+        let bytes = read_bounded(file, MAX_TZIF_BYTES)?;
         Self::from_tz_data(&bytes)
     }
 
@@ -103,9 +119,11 @@ impl TimeZone {
 
     /// Construct a time zone with the specified UTC offset in seconds
     fn fixed(ut_offset: i32) -> Result<Self, Error> {
+        let local_time_type = LocalTimeType::with_offset(ut_offset)?;
         Ok(Self {
             transitions: Vec::new(),
-            local_time_types: vec![LocalTimeType::with_offset(ut_offset)?],
+            local_time_types: vec![local_time_type],
+            unique_offsets: vec![ut_offset],
             leap_seconds: Vec::new(),
             extra_rule: None,
         })
@@ -116,6 +134,7 @@ impl TimeZone {
         Self {
             transitions: Vec::new(),
             local_time_types: vec![LocalTimeType::UTC],
+            unique_offsets: vec![0],
             leap_seconds: Vec::new(),
             extra_rule: None,
         }
@@ -138,10 +157,56 @@ impl TimeZone {
         TimeZoneRef {
             transitions: &self.transitions,
             local_time_types: &self.local_time_types,
+            unique_offsets: &self.unique_offsets,
             leap_seconds: &self.leap_seconds,
             extra_rule: &self.extra_rule,
         }
     }
+}
+
+/// Collect sorted, deduplicated UTC offsets that `find_local_time_type` can actually return.
+fn collect_unique_offsets(
+    transitions: &[Transition],
+    local_time_types: &[LocalTimeType],
+    extra_rule: &Option<TransitionRule>,
+) -> Vec<i32> {
+    let mut offsets = Vec::new();
+    if transitions.is_empty() {
+        if extra_rule.is_none() {
+            offsets.push(local_time_types[0].ut_offset);
+        }
+    } else {
+        // Track seen indices `< 256` with a small stack bitset; TZif transition type indices
+        // are 1-byte octets (`0..=255`), so crafted files with large `type_count` cannot
+        // amplify local lookup work beyond reachable types.
+        let mut seen_low = [0u64; 4];
+        seen_low[0] |= 1;
+        offsets.push(local_time_types[0].ut_offset);
+        for t in transitions {
+            let idx = t.local_time_type_index;
+            if idx < 256 {
+                let word = &mut seen_low[idx >> 6];
+                let bit = 1u64 << (idx & 63);
+                if (*word & bit) == 0 {
+                    *word |= bit;
+                    offsets.push(local_time_types[idx].ut_offset);
+                }
+            } else {
+                offsets.push(local_time_types[idx].ut_offset);
+            }
+        }
+    }
+    match extra_rule {
+        Some(TransitionRule::Fixed(fixed)) => offsets.push(fixed.ut_offset),
+        Some(TransitionRule::Alternate(rule)) => {
+            offsets.push(rule.std.ut_offset);
+            offsets.push(rule.dst.ut_offset);
+        }
+        None => {}
+    }
+    offsets.sort_unstable();
+    offsets.dedup();
+    offsets
 }
 
 /// Reference to a time zone
@@ -151,6 +216,8 @@ pub(crate) struct TimeZoneRef<'a> {
     transitions: &'a [Transition],
     /// List of local time types (cannot be empty)
     local_time_types: &'a [LocalTimeType],
+    /// Deduplicated reachable UTC offsets
+    unique_offsets: &'a [i32],
     /// List of leap seconds
     leap_seconds: &'a [LeapSecond],
     /// Extra transition rule applicable after the last transition
@@ -242,16 +309,8 @@ impl<'a> TimeZoneRef<'a> {
             Ok(())
         };
 
-        for local_type in self.local_time_types {
-            consider(local_type.ut_offset)?;
-        }
-        match self.extra_rule {
-            Some(TransitionRule::Fixed(fixed)) => consider(fixed.ut_offset)?,
-            Some(TransitionRule::Alternate(rule)) => {
-                consider(rule.std.ut_offset)?;
-                consider(rule.dst.ut_offset)?;
-            }
-            None => {}
+        for &offset in self.unique_offsets {
+            consider(offset)?;
         }
 
         Ok(match bounds {
@@ -398,6 +457,7 @@ impl<'a> TimeZoneRef<'a> {
     const UTC: TimeZoneRef<'static> = TimeZoneRef {
         transitions: &[],
         local_time_types: &[LocalTimeType::UTC],
+        unique_offsets: &[0],
         leap_seconds: &[],
         extra_rule: &None,
     };
@@ -530,7 +590,7 @@ pub(crate) struct LocalTimeType {
 impl LocalTimeType {
     /// Construct a local time type
     pub(super) fn new(ut_offset: i32, is_dst: bool, name: Option<&[u8]>) -> Result<Self, Error> {
-        if ut_offset == i32::MIN {
+        if ut_offset.unsigned_abs() >= SECONDS_PER_DAY as u32 {
             return Err(Error::LocalTimeType("invalid UTC offset"));
         }
 
@@ -544,7 +604,7 @@ impl LocalTimeType {
 
     /// Construct a local time type with the specified UTC offset in seconds
     pub(super) const fn with_offset(ut_offset: i32) -> Result<Self, Error> {
-        if ut_offset == i32::MIN {
+        if ut_offset.unsigned_abs() >= SECONDS_PER_DAY as u32 {
             return Err(Error::LocalTimeType("invalid UTC offset"));
         }
 
@@ -564,27 +624,60 @@ impl LocalTimeType {
     pub(super) const UTC: LocalTimeType = Self { ut_offset: 0, is_dst: false, name: None };
 }
 
+/// Resolve the path of the TZif file corresponding to a TZ string, if any.
+pub(crate) fn resolve_tz_file_path(tz_string: &str) -> Option<PathBuf> {
+    if tz_string.is_empty() {
+        return None;
+    }
+    if tz_string == "localtime" {
+        return Some(PathBuf::from("/etc/localtime"));
+    }
+    let raw = tz_string.strip_prefix(':').unwrap_or(tz_string);
+    if raw.is_empty() || raw.contains('\0') {
+        return None;
+    }
+    let path = Path::new(raw);
+    if path.is_absolute() {
+        return Some(path.to_path_buf());
+    }
+    if !is_safe_relative_tz_path(path) {
+        return None;
+    }
+    for folder in &ZONE_INFO_DIRECTORIES {
+        let candidate = PathBuf::from(folder).join(path);
+        if std::fs::symlink_metadata(&candidate).is_ok() {
+            return Some(candidate);
+        }
+    }
+    None
+}
+
 /// Open the TZif file corresponding to a TZ string
 fn find_tz_file(path: impl AsRef<Path>) -> Result<File, Error> {
-    // Don't check system timezone directories on non-UNIX platforms
-    #[cfg(not(unix))]
-    return Ok(File::open(path)?);
-
-    #[cfg(unix)]
-    {
-        let path = path.as_ref();
-        if path.is_absolute() {
-            return Ok(File::open(path)?);
-        }
-
-        for folder in &ZONE_INFO_DIRECTORIES {
-            if let Ok(file) = File::open(PathBuf::from(folder).join(path)) {
-                return Ok(file);
-            }
-        }
-
-        Err(Error::Io(io::ErrorKind::NotFound.into()))
+    let path = path.as_ref();
+    if path.as_os_str().as_encoded_bytes().contains(&0) {
+        return Err(Error::Io(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "timezone path contains NUL byte",
+        )));
     }
+    if path.is_absolute() {
+        return Ok(open_regular_file(path)?);
+    }
+    if !is_safe_relative_tz_path(path) {
+        return Err(Error::Io(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "invalid relative timezone path",
+        )));
+    }
+
+    for folder in &ZONE_INFO_DIRECTORIES {
+        if let Ok(file) = open_regular_file(PathBuf::from(folder).join(path)) {
+            return Ok(file);
+        }
+    }
+
+    Err(Error::Io(io::ErrorKind::NotFound.into()))
 }
 
 // Possible system timezone directories
@@ -1022,6 +1115,81 @@ mod tests {
         )?;
         assert!(near_min.find_local_time_type_from_local(local).is_ok());
 
+        Ok(())
+    }
+
+    #[test]
+    fn test_local_time_type_rejects_out_of_range_offset() {
+        assert!(LocalTimeType::new(86_400, false, Some(b"UTC")).is_err());
+        assert!(LocalTimeType::new(-86_400, false, Some(b"UTC")).is_err());
+        assert!(LocalTimeType::with_offset(86_400).is_err());
+        assert!(LocalTimeType::with_offset(-86_400).is_err());
+        assert!(LocalTimeType::with_offset(86_399).is_ok());
+        assert!(LocalTimeType::with_offset(-86_399).is_ok());
+    }
+
+    #[test]
+    fn test_reject_path_traversal_and_nul_in_tz() {
+        assert!(TimeZone::from_posix_tz("../../../../etc/passwd").is_err());
+        assert!(TimeZone::from_posix_tz(":../../../../etc/passwd").is_err());
+        assert!(TimeZone::from_posix_tz("UTC\0extra").is_err());
+        assert!(TimeZone::from_posix_tz(":UTC\0extra").is_err());
+        assert!(super::resolve_tz_file_path("../../../../etc/passwd").is_none());
+        assert!(super::resolve_tz_file_path(":../../../../etc/passwd").is_none());
+        assert!(super::resolve_tz_file_path("UTC\0extra").is_none());
+    }
+
+    #[test]
+    fn test_reject_non_regular_fifo_and_oversized_tz_files() {
+        use crate::offset::local::{MAX_TZIF_BYTES, open_regular_file};
+        use std::fs;
+        use std::process::Command;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        static COUNTER: AtomicUsize = AtomicUsize::new(0);
+        let dir = std::env::temp_dir().join(format!(
+            "chrono-tz-hardening-{}-{}",
+            std::process::id(),
+            COUNTER.fetch_add(1, Ordering::Relaxed)
+        ));
+        fs::create_dir_all(&dir).unwrap();
+
+        // Directory and /dev/null are non-regular files and must be rejected.
+        assert!(open_regular_file(&dir).is_err());
+        assert!(open_regular_file("/dev/null").is_err());
+        assert!(TimeZone::from_posix_tz(&format!(":{}", dir.display())).is_err());
+        assert!(TimeZone::from_posix_tz(":/dev/null").is_err());
+
+        // Oversized (> 1 MiB) regular file must be rejected.
+        let oversized = dir.join("oversized.tzif");
+        fs::write(&oversized, vec![0u8; MAX_TZIF_BYTES + 1]).unwrap();
+        assert!(TimeZone::from_posix_tz(&format!(":{}", oversized.display())).is_err());
+
+        // FIFO must fail immediately without blocking.
+        let fifo = dir.join("hang.fifo");
+        if Command::new("mkfifo").arg(&fifo).status().is_ok_and(|st| st.success()) {
+            assert!(open_regular_file(&fifo).is_err());
+            assert!(TimeZone::from_posix_tz(&format!(":{}", fifo.display())).is_err());
+        }
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn test_unique_offsets_deduplicate_unused_local_time_types() -> Result<(), Error> {
+        // Craft a zone with 10_000 distinct local_time_types, only index 0 reachable.
+        let mut types = Vec::with_capacity(10_000);
+        for i in 0..10_000i32 {
+            types.push(LocalTimeType::with_offset(i)?);
+        }
+        let tz = TimeZone::new(vec![], types, vec![], None)?;
+        assert_eq!(tz.unique_offsets, vec![0]);
+        let local =
+            crate::NaiveDate::from_ymd_opt(2024, 1, 1).unwrap().and_hms_opt(0, 0, 0).unwrap();
+        assert_eq!(
+            tz.find_local_time_type_from_local(local)?,
+            crate::MappedLocalTime::Single(LocalTimeType::with_offset(0)?)
+        );
         Ok(())
     }
 }

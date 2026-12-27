@@ -17,8 +17,11 @@ pub(super) fn parse(bytes: &[u8]) -> Result<TimeZone, Error> {
                 return Err(Error::InvalidTzFile("remaining data after end of TZif v1 data block"));
             }
         },
-        Version::V2 | Version::V3 => {
+        first_version @ (Version::V2 | Version::V3) => {
             let state = State::new(&mut cursor, false)?;
+            if state.header.version != first_version {
+                return Err(Error::InvalidTzFile("mismatched TZif header versions"));
+            }
             (state, Some(cursor.remaining()))
         }
     };
@@ -87,10 +90,21 @@ pub(super) fn parse(bytes: &[u8]) -> Result<TimeZone, Error> {
 
             match tz_string.is_empty() {
                 true => None,
-                false => Some(TransitionRule::from_tz_string(
-                    tz_string.as_bytes(),
-                    state.header.version == Version::V3,
-                )?),
+                false => {
+                    let use_extensions = state.header.version == Version::V3;
+                    let rule = TransitionRule::from_tz_string(tz_string.as_bytes(), use_extensions)
+                        .or_else(|err| {
+                            if !use_extensions {
+                                // Some TZif v2 files (e.g. Africa/Casablanca, Africa/El_Aaiun)
+                                // emit RFC 8536 TZ-string extensions in the footer.
+                                TransitionRule::from_tz_string(tz_string.as_bytes(), true)
+                                    .or(Err(err))
+                            } else {
+                                Err(err)
+                            }
+                        })?;
+                    Some(rule)
+                }
             }
         }
         None => None,
@@ -370,5 +384,58 @@ mod tests {
             bytes[field..field + 4].copy_from_slice(&u32::MAX.to_be_bytes());
             assert!(parse(&bytes).is_err());
         }
+    }
+
+    #[test]
+    fn mismatched_v2_v3_second_header_version_is_rejected() {
+        // First header says V2, second header says V1 (0x00) or V3 (0x33).
+        let mut v2_then_v1 = Vec::new();
+        v2_then_v1.extend_from_slice(b"TZif2");
+        v2_then_v1.extend_from_slice(&[0; 15]);
+        v2_then_v1.extend_from_slice(&0u32.to_be_bytes());
+        v2_then_v1.extend_from_slice(&0u32.to_be_bytes());
+        v2_then_v1.extend_from_slice(&0u32.to_be_bytes());
+        v2_then_v1.extend_from_slice(&0u32.to_be_bytes());
+        v2_then_v1.extend_from_slice(&1u32.to_be_bytes());
+        v2_then_v1.extend_from_slice(&4u32.to_be_bytes());
+        v2_then_v1.extend_from_slice(&[0, 0, 0, 0, 0, 0]);
+        v2_then_v1.extend_from_slice(b"UTC\0");
+        let second_offset = v2_then_v1.len();
+        let copy = v2_then_v1.clone();
+        v2_then_v1.extend_from_slice(&copy);
+        v2_then_v1.extend_from_slice(b"\nUTC0\n");
+
+        // Matching V2/V2 parses cleanly.
+        assert!(parse(&v2_then_v1).is_ok());
+
+        // Mismatched V2/V1 and V2/V3 must be rejected.
+        v2_then_v1[second_offset + 4] = 0x00;
+        assert!(parse(&v2_then_v1).is_err());
+        v2_then_v1[second_offset + 4] = b'3';
+        assert!(parse(&v2_then_v1).is_err());
+    }
+
+    #[test]
+    fn v2_footer_with_rfc8536_extensions_is_accepted() {
+        // Mirrors Africa/Casablanca / Africa/El_Aaiun TZif v2 files whose footer uses
+        // RFC 8536 extended transition times (e.g. negative hours or >24h).
+        let mut bytes = Vec::new();
+        for footer_header in [false, true] {
+            bytes.extend_from_slice(b"TZif2");
+            bytes.extend_from_slice(&[0; 15]);
+            bytes.extend_from_slice(&0u32.to_be_bytes()); // ut_local_count
+            bytes.extend_from_slice(&0u32.to_be_bytes()); // std_wall_count
+            bytes.extend_from_slice(&0u32.to_be_bytes()); // leap_count
+            bytes.extend_from_slice(&0u32.to_be_bytes()); // transition_count
+            bytes.extend_from_slice(&1u32.to_be_bytes()); // type_count
+            bytes.extend_from_slice(&4u32.to_be_bytes()); // char_count
+            bytes.extend_from_slice(&3600i32.to_be_bytes());
+            bytes.extend_from_slice(&[0, 0]);
+            bytes.extend_from_slice(b"+01\0");
+            let _ = footer_header;
+        }
+        bytes.extend_from_slice(b"\n<+00>0<+01>,0/0,J365/25\n");
+        let tz = parse(&bytes).expect("V2 footer with RFC 8536 extensions should parse");
+        assert_eq!(tz.find_local_time_type(1_700_000_000).unwrap().offset(), 3600);
     }
 }

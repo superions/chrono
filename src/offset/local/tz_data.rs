@@ -1,17 +1,22 @@
 //! Rust parser of ZoneInfoDb(`tzdata`) on Android and OpenHarmony
 //!
 //! Ported from: https://android.googlesource.com/platform/prebuilts/fullsdk/sources/+/refs/heads/androidx-appcompat-release/android-34/com/android/i18n/timezone/ZoneInfoDb.java
+#[cfg(any(target_os = "android", target_env = "ohos"))]
+use std::fs::File;
 use std::{
     ffi::CStr,
     fmt::Debug,
-    fs::File,
-    io::{Error, Read, Result, Seek, SeekFrom},
+    io::{Error, ErrorKind, Read, Result, Seek, SeekFrom},
 };
+
+use super::MAX_TZIF_BYTES;
+#[cfg(any(target_os = "android", target_env = "ohos"))]
+use super::open_regular_file;
 
 /// Get timezone data from the `tzdata` file of HarmonyOS NEXT.
 #[cfg(target_env = "ohos")]
 pub(crate) fn for_zone(tz_string: &str) -> Result<Option<Vec<u8>>> {
-    let mut file = File::open("/system/etc/zoneinfo/tzdata")?;
+    let mut file = open_regular_file("/system/etc/zoneinfo/tzdata")?;
     find_tz_data::<OHOS_ENTRY_LEN>(&mut file, tz_string.as_bytes())
 }
 
@@ -34,7 +39,7 @@ fn open_android_tz_data_file() -> Result<File> {
         ("ANDROID_ROOT", "/usr/share/zoneinfo"),
     ] {
         if let Ok(env_value) = std::env::var(env_var) {
-            if let Ok(file) = File::open(format!("{}{}/tzdata", env_value, path)) {
+            if let Ok(file) = open_regular_file(format!("{}{}/tzdata", env_value, path)) {
                 return Ok(file);
             }
         }
@@ -88,6 +93,10 @@ impl TzDataHeader {
         data.read_exact(&mut offset)?;
         let zonetab_offset = u32::from_be_bytes(offset);
 
+        if index_offset < TZDATA_HEADER_LEN || index_offset > data_offset {
+            return Err(Error::new(ErrorKind::InvalidData, "invalid tzdata header offsets"));
+        }
+
         Ok(Self { version, index_offset, data_offset, zonetab_offset })
     }
 }
@@ -99,8 +108,29 @@ struct TzDataIndexes {
 
 impl TzDataIndexes {
     /// Create a new `TzDataIndexes` from the `tzdata` file reader.
-    fn new<const ENTRY_LEN: usize>(mut reader: impl Read, header: &TzDataHeader) -> Result<Self> {
-        let mut buf = vec![0; header.data_offset.saturating_sub(header.index_offset) as usize];
+    fn new<const ENTRY_LEN: usize>(
+        mut reader: impl Read + Seek,
+        header: &TzDataHeader,
+    ) -> Result<Self> {
+        if header.index_offset < TZDATA_HEADER_LEN || header.index_offset > header.data_offset {
+            return Err(Error::new(ErrorKind::InvalidData, "invalid tzdata header offsets"));
+        }
+        let index_len = u64::from(header.data_offset) - u64::from(header.index_offset);
+        if index_len > MAX_TZIF_BYTES as u64 {
+            return Err(Error::new(
+                ErrorKind::InvalidData,
+                "tzdata index region exceeds size limit",
+            ));
+        }
+        let file_len = reader.seek(SeekFrom::End(0))?;
+        if u64::from(header.data_offset) > file_len {
+            return Err(Error::new(
+                ErrorKind::UnexpectedEof,
+                "tzdata index region exceeds file length",
+            ));
+        }
+        reader.seek(SeekFrom::Start(u64::from(header.index_offset)))?;
+        let mut buf = vec![0; index_len as usize];
         reader.read_exact(&mut buf)?;
         // replace chunks_exact with array_chunks when it's stable. A trailing partial chunk
         // (when the index region size is not a multiple of `ENTRY_LEN`) is not a valid entry
@@ -137,8 +167,18 @@ impl TzDataIndexes {
         header: &TzDataHeader,
         index: &TzDataIndex,
     ) -> Result<Vec<u8>> {
-        reader.seek(SeekFrom::Start(index.offset as u64 + header.data_offset as u64))?;
-        let mut buffer = vec![0; index.length as usize];
+        let entry_len = u64::from(index.length);
+        if entry_len > MAX_TZIF_BYTES as u64 {
+            return Err(Error::new(ErrorKind::InvalidData, "tzdata entry exceeds size limit"));
+        }
+        let entry_start = u64::from(header.data_offset) + u64::from(index.offset);
+        let entry_end = entry_start + entry_len;
+        let file_len = reader.seek(SeekFrom::End(0))?;
+        if entry_end > file_len {
+            return Err(Error::new(ErrorKind::UnexpectedEof, "tzdata entry exceeds file length"));
+        }
+        reader.seek(SeekFrom::Start(entry_start))?;
+        let mut buffer = vec![0; entry_len as usize];
         reader.read_exact(&mut buffer)?;
         Ok(buffer)
     }
@@ -172,10 +212,13 @@ const TZ_NAME_LEN: usize = 40;
 /// Size of the version string in the header of `tzdata` file.
 /// e.g. `tzdata2024b\0`
 const TZDATA_VERSION_LEN: usize = 12;
+/// Fixed header size: 12-byte version string plus three big-endian `u32` offsets.
+const TZDATA_HEADER_LEN: u32 = TZDATA_VERSION_LEN as u32 + 12;
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::fs::File;
     use std::io::Cursor;
 
     #[test]
@@ -190,8 +233,66 @@ mod tests {
         data.extend_from_slice(&[0u8; 20]);
         let header = TzDataHeader::new(&mut Cursor::new(&data[..])).unwrap();
         let indexes =
-            TzDataIndexes::new::<OHOS_ENTRY_LEN>(&mut Cursor::new(&data[24..]), &header).unwrap();
+            TzDataIndexes::new::<OHOS_ENTRY_LEN>(&mut Cursor::new(&data[..]), &header).unwrap();
         assert!(indexes.indexes.is_empty());
+    }
+
+    #[test]
+    fn test_tzdata_rejects_invalid_and_oversized_regions() {
+        // index_offset < 24
+        let mut bad_start = Vec::new();
+        bad_start.extend_from_slice(b"tzdata2024a\0");
+        bad_start.extend_from_slice(&12u32.to_be_bytes());
+        bad_start.extend_from_slice(&44u32.to_be_bytes());
+        bad_start.extend_from_slice(&44u32.to_be_bytes());
+        assert!(TzDataHeader::new(&mut Cursor::new(&bad_start)).is_err());
+
+        // index_offset > data_offset
+        let mut inverted = Vec::new();
+        inverted.extend_from_slice(b"tzdata2024a\0");
+        inverted.extend_from_slice(&60u32.to_be_bytes());
+        inverted.extend_from_slice(&44u32.to_be_bytes());
+        inverted.extend_from_slice(&60u32.to_be_bytes());
+        assert!(TzDataHeader::new(&mut Cursor::new(&inverted)).is_err());
+
+        // Oversized index region (4 GiB) must fail without allocating
+        let mut huge_index = Vec::new();
+        huge_index.extend_from_slice(b"tzdata2024a\0");
+        huge_index.extend_from_slice(&24u32.to_be_bytes());
+        huge_index.extend_from_slice(&u32::MAX.to_be_bytes());
+        huge_index.extend_from_slice(&u32::MAX.to_be_bytes());
+        assert!(find_tz_data::<OHOS_ENTRY_LEN>(Cursor::new(&huge_index), b"UTC").is_err());
+
+        // Oversized entry (> 1 MiB) and truncated entry must fail without allocating
+        let mut huge_entry = Vec::new();
+        huge_entry.extend_from_slice(b"tzdata2024a\0");
+        huge_entry.extend_from_slice(&24u32.to_be_bytes());
+        let data_offset = 24u32 + OHOS_ENTRY_LEN as u32;
+        huge_entry.extend_from_slice(&data_offset.to_be_bytes());
+        huge_entry.extend_from_slice(&data_offset.to_be_bytes());
+        let mut name = [0u8; TZ_NAME_LEN];
+        name[..3].copy_from_slice(b"UTC");
+        huge_entry.extend_from_slice(&name);
+        huge_entry.extend_from_slice(&0u32.to_be_bytes());
+        huge_entry.extend_from_slice(&((MAX_TZIF_BYTES as u32) + 1).to_be_bytes());
+        assert!(find_tz_data::<OHOS_ENTRY_LEN>(Cursor::new(&huge_entry), b"UTC").is_err());
+
+        // Explicit seek to index_offset > 24 skips padding between header and index
+        let mut padded = Vec::new();
+        padded.extend_from_slice(b"tzdata2024a\0");
+        let index_offset = 32u32;
+        let data_offset = index_offset + OHOS_ENTRY_LEN as u32;
+        let payload = b"TZif_payload";
+        padded.extend_from_slice(&index_offset.to_be_bytes());
+        padded.extend_from_slice(&data_offset.to_be_bytes());
+        padded.extend_from_slice(&(data_offset + payload.len() as u32).to_be_bytes());
+        padded.extend_from_slice(&[0xAA; 8]); // 8 bytes padding before index_offset=32
+        padded.extend_from_slice(&name);
+        padded.extend_from_slice(&0u32.to_be_bytes());
+        padded.extend_from_slice(&(payload.len() as u32).to_be_bytes());
+        padded.extend_from_slice(payload);
+        let found = find_tz_data::<OHOS_ENTRY_LEN>(Cursor::new(&padded), b"UTC").unwrap().unwrap();
+        assert_eq!(found, payload);
     }
 
     #[test]
@@ -278,14 +379,14 @@ mod tests {
     #[cfg(target_env = "ohos")]
     #[test]
     fn test_ohos_machine_tz_data_loading() {
-        let tzdata = for_zone(b"Asia/Shanghai").unwrap().unwrap();
+        let tzdata = for_zone("Asia/Shanghai").unwrap().unwrap();
         assert!(!tzdata.is_empty());
     }
 
     #[cfg(target_os = "android")]
     #[test]
     fn test_android_machine_tz_data_loading() {
-        let tzdata = for_zone(b"Asia/Shanghai").unwrap().unwrap();
+        let tzdata = for_zone("Asia/Shanghai").unwrap().unwrap();
         assert!(!tzdata.is_empty());
     }
 }

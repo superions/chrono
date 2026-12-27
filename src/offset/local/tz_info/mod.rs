@@ -8,7 +8,7 @@ use std::time::SystemTimeError;
 use std::{error, fmt, io};
 
 mod timezone;
-pub(crate) use timezone::TimeZone;
+pub(crate) use timezone::{TimeZone, resolve_tz_file_path};
 
 mod parser;
 mod rule;

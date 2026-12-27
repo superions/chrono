@@ -5,6 +5,12 @@
 
 #[cfg(windows)]
 use std::cmp::Ordering;
+#[cfg(unix)]
+use std::fs::{self, File};
+#[cfg(unix)]
+use std::io::{self, Read};
+#[cfg(unix)]
+use std::path::{Component, Path};
 
 use super::fixed::FixedOffset;
 use super::{MappedLocalTime, TimeZone};
@@ -61,9 +67,23 @@ mod inner {
 mod inner {
     use crate::{Datelike, FixedOffset, MappedLocalTime, NaiveDateTime, Timelike};
 
+    fn offset_from_js_minutes(offset_minutes: f64) -> FixedOffset {
+        if offset_minutes.is_finite() {
+            let truncated = offset_minutes.trunc();
+            if truncated >= i32::MIN as f64 && truncated <= i32::MAX as f64 {
+                if let Some(offset) =
+                    (truncated as i32).checked_mul(60).and_then(FixedOffset::west_opt)
+                {
+                    return offset;
+                }
+            }
+        }
+        FixedOffset::east_opt(0).unwrap()
+    }
+
     pub(super) fn offset_from_utc_datetime(utc: &NaiveDateTime) -> MappedLocalTime<FixedOffset> {
         let offset = js_sys::Date::from(utc.and_utc()).get_timezone_offset();
-        MappedLocalTime::Single(FixedOffset::west_opt((offset as i32) * 60).unwrap())
+        MappedLocalTime::Single(offset_from_js_minutes(offset))
     }
 
     pub(super) fn offset_from_local_datetime(
@@ -88,12 +108,198 @@ mod inner {
         );
         let offset = js_date.get_timezone_offset();
         // We always get a result, even if this time does not exist or is ambiguous.
-        MappedLocalTime::Single(FixedOffset::west_opt((offset as i32) * 60).unwrap())
+        MappedLocalTime::Single(offset_from_js_minutes(offset))
     }
 }
 
 #[cfg(unix)]
 mod tz_info;
+
+/// Maximum size in bytes read from a TZif file or a single `tzdata` index/entry region (1 MiB).
+#[cfg(any(unix, test))]
+pub(super) const MAX_TZIF_BYTES: usize = 1024 * 1024;
+
+#[cfg(unix)]
+const fn o_nonblock_flag() -> Option<i32> {
+    #[cfg(any(
+        target_os = "macos",
+        target_os = "ios",
+        target_os = "tvos",
+        target_os = "watchos",
+        target_os = "freebsd",
+        target_os = "openbsd",
+        target_os = "netbsd",
+        target_os = "dragonfly",
+        target_os = "aix",
+    ))]
+    {
+        Some(0x4)
+    }
+    #[cfg(all(
+        any(
+            target_os = "linux",
+            target_os = "android",
+            target_os = "emscripten",
+            target_os = "l4re"
+        ),
+        any(target_arch = "mips", target_arch = "mips64")
+    ))]
+    {
+        Some(0x80)
+    }
+    #[cfg(all(
+        any(
+            target_os = "linux",
+            target_os = "android",
+            target_os = "emscripten",
+            target_os = "l4re"
+        ),
+        any(target_arch = "sparc", target_arch = "sparc64")
+    ))]
+    {
+        Some(0x4000)
+    }
+    #[cfg(all(
+        any(
+            target_os = "linux",
+            target_os = "android",
+            target_os = "emscripten",
+            target_os = "l4re"
+        ),
+        not(any(
+            target_arch = "mips",
+            target_arch = "mips64",
+            target_arch = "sparc",
+            target_arch = "sparc64",
+        ))
+    ))]
+    {
+        Some(0x800)
+    }
+    #[cfg(any(
+        target_os = "solaris",
+        target_os = "illumos",
+        target_os = "haiku",
+        target_os = "nto"
+    ))]
+    {
+        Some(0x80)
+    }
+    #[cfg(target_os = "hurd")]
+    {
+        Some(0x8)
+    }
+    #[cfg(target_os = "redox")]
+    {
+        Some(0x0004_0000)
+    }
+    #[cfg(target_os = "vxworks")]
+    {
+        Some(0x4000)
+    }
+    #[cfg(target_os = "fuchsia")]
+    {
+        Some(0x10)
+    }
+    #[cfg(not(any(
+        target_os = "macos",
+        target_os = "ios",
+        target_os = "tvos",
+        target_os = "watchos",
+        target_os = "freebsd",
+        target_os = "openbsd",
+        target_os = "netbsd",
+        target_os = "dragonfly",
+        target_os = "aix",
+        target_os = "linux",
+        target_os = "android",
+        target_os = "emscripten",
+        target_os = "l4re",
+        target_os = "solaris",
+        target_os = "illumos",
+        target_os = "haiku",
+        target_os = "nto",
+        target_os = "hurd",
+        target_os = "redox",
+        target_os = "vxworks",
+        target_os = "fuchsia",
+    )))]
+    {
+        None
+    }
+}
+
+/// Returns `true` if `path` is a non-empty relative path containing no `..`, root/prefix,
+/// or embedded NUL byte.
+#[cfg(unix)]
+pub(super) fn is_safe_relative_tz_path(path: &Path) -> bool {
+    let raw = path.as_os_str().as_encoded_bytes();
+    if raw.is_empty() || raw.contains(&0) {
+        return false;
+    }
+    let mut has_normal = false;
+    for comp in path.components() {
+        match comp {
+            Component::Normal(_) => has_normal = true,
+            Component::CurDir => {}
+            Component::ParentDir | Component::RootDir | Component::Prefix(_) => return false,
+        }
+    }
+    has_normal
+}
+
+/// Open a regular file without blocking on FIFOs or special device nodes.
+#[cfg(unix)]
+pub(super) fn open_regular_file(path: impl AsRef<Path>) -> io::Result<File> {
+    use std::os::unix::fs::OpenOptionsExt;
+
+    let path = path.as_ref();
+    if path.as_os_str().as_encoded_bytes().contains(&0) {
+        return Err(io::Error::new(io::ErrorKind::InvalidInput, "path contains NUL byte"));
+    }
+
+    let mut opts = fs::OpenOptions::new();
+    opts.read(true);
+    if let Some(flag) = o_nonblock_flag() {
+        opts.custom_flags(flag);
+    } else if !fs::metadata(path)?.is_file() {
+        return Err(io::Error::new(io::ErrorKind::InvalidInput, "not a regular file"));
+    }
+
+    let file = opts.open(path)?;
+    if !file.metadata()?.is_file() {
+        return Err(io::Error::new(io::ErrorKind::InvalidInput, "not a regular file"));
+    }
+    Ok(file)
+}
+
+/// Read an already-opened regular file up to `max_bytes`, failing if larger or non-regular.
+#[cfg(unix)]
+pub(super) fn read_bounded(file: &mut File, max_bytes: usize) -> io::Result<Vec<u8>> {
+    let metadata = file.metadata()?;
+    if !metadata.is_file() {
+        return Err(io::Error::new(io::ErrorKind::InvalidInput, "not a regular file"));
+    }
+    if metadata.len() > max_bytes as u64 {
+        return Err(io::Error::new(io::ErrorKind::InvalidData, "timezone file exceeds size limit"));
+    }
+    let mut bytes = Vec::with_capacity((metadata.len() as usize).min(max_bytes));
+    file.take(max_bytes as u64 + 1).read_to_end(&mut bytes)?;
+    if bytes.len() > max_bytes {
+        return Err(io::Error::new(io::ErrorKind::InvalidData, "timezone file exceeds size limit"));
+    }
+    Ok(bytes)
+}
+
+/// Open and read a regular timezone file up to `max_bytes`.
+#[cfg(unix)]
+pub(super) fn read_regular_file_bounded(
+    path: impl AsRef<Path>,
+    max_bytes: usize,
+) -> io::Result<Vec<u8>> {
+    let mut file = open_regular_file(path)?;
+    read_bounded(&mut file, max_bytes)
+}
 
 /// The local timescale.
 ///
@@ -180,7 +386,9 @@ impl TimeZone for Local {
     }
 
     fn offset_from_utc_datetime(&self, utc: &NaiveDateTime) -> FixedOffset {
-        inner::offset_from_utc_datetime(utc).unwrap()
+        inner::offset_from_utc_datetime(utc)
+            .single()
+            .unwrap_or_else(|| FixedOffset::east_opt(0).unwrap())
     }
 }
 
