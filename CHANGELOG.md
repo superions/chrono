@@ -1,5 +1,89 @@
 # Chrono release notes
 
+## 0.5.1
+
+Security hardening, correctness fixes, fallible formatting/conversion APIs, and
+expanded fuzz/CI coverage on top of 0.5.0. Both `chrono` and the optional
+`0.4.47+bridge.2` bridge now require Rust 1.95 (edition 2024).
+
+### Security & timezone hardening
+
+- Open TZif (`/etc/localtime`, `TZ`, fallback files) and Android/OHOS `tzdata`
+  files with `O_NONBLOCK` on Unix, verify regular file metadata, and cap reads
+  at 1 MiB to prevent FIFO hangs and unbounded memory allocation.
+- Reject `..` path traversal components and NUL bytes in relative `TZ` names
+  and `iana_time_zone::get_timezone()` results before joining onto `/usr/share/zoneinfo`.
+- Validate Android/OHOS `tzdata` `index_offset`, seek explicitly to
+  `index_offset`, and bound both index-region and entry allocations against file
+  length and 1 MiB; fix Android `tz_data` unit tests.
+- Verify TZif v2/v3 second-header version consistency and retry TZif v2 footers
+  with RFC 8536 TZ-string extensions (fixing `Africa/Casablanca` and
+  `Africa/El_Aaiun`).
+- Reject `|ut_offset| >= 86_400` in TZif `LocalTimeType`, fall back to UTC
+  instead of panicking in `Local::offset_from_utc_datetime` across Unix,
+  Windows, and WASM, and deduplicate local time type scans against large
+  `type_count` inputs.
+- Reload the Unix `Local` timezone cache when either a `TZ=/path/...` file
+  changes or the target of `/etc/localtime` changes in place.
+
+### Safety & `unsafe` reduction
+
+- Eliminated `unsafe` in `tz_data.rs` (`CStr::from_bytes_until_nul`),
+  `tz_info/timezone.rs` (`str::from_utf8`), `date.rs` (removed redundant
+  `unsafe impl Send`), and `NaiveDate::from_yof` (checked `NonZeroI32::new`).
+- Fixed Windows test UB and replaced `MaybeUninit::assume_init` in `windows.rs`
+  with initialized defaults and `// SAFETY:` invariants.
+- Enabled `#![deny(unsafe_op_in_unsafe_fn)]` and
+  `#![warn(clippy::undocumented_unsafe_blocks)]` crate-wide.
+
+### Correctness & parser/formatter fixes
+
+- Fixed `%C` (`YearDiv100` / `IsoYearDiv100`) century corruption outside
+  `0..100`, `%0s`/`%_s` width alignment, and `StrftimeItems` queue/locale state
+  leaks and panics on invalid padded compound or recursive/empty locale formats.
+- Implemented `Iterator::size_hint` on `WeekdaySetIter` and guarded
+  `NaiveDateDaysIterator` / `NaiveDateWeeksIterator` `ExactSizeIterator` and
+  `size_hint` on 16-bit targets.
+- Rejected RFC 3339 leap second `60` unless `minute == 59`; supported hour-only
+  `%:::z` offsets; counted leading spaces toward space-padded numeric field
+  widths (`%_H%M`); rejected trailing whitespace in `FixedOffset::from_str`;
+  preserved non-colon trailing text after `%#z`/`%:::z`; and supported negative
+  Unix timestamps (including `i64::MIN`) in `%s`.
+- Avoided boundary panics in `DateTime::to_rfc3339_opts`, `Serialize for
+  DateTime<Tz>`, `DurationRound`, `NaiveWeek::{eq,hash}` at `NaiveDate::MIN`,
+  `Parsed::to_naive_datetime_with_offset` at `NaiveDateTime::MIN` with a leap
+  second, and `Utc::now()` on pre-1970 clocks.
+- Rejected `value > i64::MAX as u64` in `serde::ts_nanoseconds::visit_u64` for
+  round-trip symmetry with serialization.
+- Fixed `DateTime::checked_sub_days(Days::new(0))` and
+  `checked_{add,sub}_months(Months::new(0))` during DST folds,
+  `Parsed::to_datetime_with_timezone` fold disambiguation when `timestamp` is
+  set, `NaiveTime +/- std::time::Duration` 2-day leap-second overflow, Windows
+  Dec 31 / Jan 1 year-boundary DST transitions, and `defmt::Format` negative
+  year padding.
+
+### New APIs & ergonomics
+
+- Added `DelayedFormat::try_to_string(&self) -> Result<String, fmt::Error>` and
+  `DateTime::try_to_rfc2822(&self) -> Result<String, fmt::Error>`.
+- Added `SubsecRound::try_round_subsecs(&self, digits: u16) -> Option<Self>`.
+- Added `DateTime::<Utc>::from_js_date(&js_sys::Date) -> Option<Self>` on WASM.
+- Implemented O(1) `Iterator::nth` on `NaiveDateDaysIterator` and
+  `NaiveDateWeeksIterator`.
+- Accepted a single ASCII space separator in `NaiveDateTime::from_str` while
+  keeping `serde` deserialization strictly requiring `'T'`.
+
+### Maintenance, dependencies & fuzzing
+
+- Updated `windows-link` to `0.101`, `windows-bindgen` to `0.104`, and
+  regenerated `src/offset/local/win_bindings.rs`.
+- Upgraded `fuzz/` to edition 2024 and expanded `fuzz/fuzz_targets/` to 9
+  targets covering TZif, POSIX TZ, Android/OHOS `tzdata`, `strftime`,
+  `FixedOffset`, `serde::ts_*`, and `DurationRound`.
+- Expanded CI to compile Android tests, lint `compat/chrono-04`, exercise
+  `chrono04::serde::ts_*` and `num_traits::FromPrimitive` in `ci/downstream`,
+  and removed stale `0.5.x` workflow triggers and the obsolete root `TODO.md`.
+
 ## 0.5.0
 
 First stable GitHub release of the independent superions fork, based on

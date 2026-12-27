@@ -6,7 +6,7 @@ non-publishable. The old 0.4 development branch is historical.
 
 ## Compatibility commitments
 
-- Keep Rust 1.85, the default features and the dependency-free core. Preserve
+- Keep Rust 1.95, the default features and the dependency-free core. Preserve
   public APIs, accepted feature combinations and documented wire formats in
   0.5.x. Breaking changes require a new minor line and migration notes.
   `unstable-locales` is experimental and `__internal_bench` is private.

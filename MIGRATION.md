@@ -2,7 +2,7 @@
 
 0.5 introduces breaking changes. Use the same release tag or full commit ID
 for both package selectors. The library uses the Rust
-2024 edition and requires Rust and Cargo 1.85 or newer. Consumers may keep their
+2024 edition and requires Rust and Cargo 1.95 or newer. Consumers may keep their
 own edition.
 
 ## Dependency boundaries
@@ -22,14 +22,14 @@ can distinguish both packages in the same repository.
 
 ```toml
 [workspace.dependencies]
-chrono = { version = "=0.5.0", git = "https://github.com/superions/chrono.git", tag = "v0.5.0", features = ["serde"] }
+chrono = { version = "=0.5.1", git = "https://github.com/superions/chrono.git", tag = "v0.5.1", features = ["serde"] }
 
 [patch.crates-io]
-chrono = { version = "=0.4.47", git = "https://github.com/superions/chrono.git", tag = "v0.5.0" }
+chrono = { version = "=0.4.47", git = "https://github.com/superions/chrono.git", tag = "v0.5.1" }
 ```
 
 1. Resolve in an isolated checkout. Inspect the lock diff and `cargo tree -d`.
-   Expect exactly `chrono 0.4.47+bridge.2` and `chrono 0.5.0` from
+   Expect exactly `chrono 0.4.47+bridge.2` and `chrono 0.5.1` from
    the same commit. The former depends only on the latter. Reject any
    additional Chrono implementation, unused patch or registry fallback.
    Review the source identity and license of both packages in audit and

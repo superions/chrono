@@ -720,10 +720,10 @@ impl Parsed {
 
         if !verified {
             return Err(IMPOSSIBLE);
-        } else if let Some(parsed) = self.quarter {
-            if parsed != parsed_date.quarter() {
-                return Err(IMPOSSIBLE);
-            }
+        } else if let Some(parsed) = self.quarter
+            && parsed != parsed_date.quarter()
+        {
+            return Err(IMPOSSIBLE);
         }
 
         Ok(parsed_date)
@@ -960,10 +960,10 @@ impl Parsed {
         // and (if present) `self.timestamp`.
         let check_offset = |dt: &DateTime<Tz>| {
             let dt_offset = dt.offset().fix().local_minus_utc();
-            if let Some(offset) = self.offset {
-                if dt_offset != offset {
-                    return false;
-                }
+            if let Some(offset) = self.offset
+                && dt_offset != offset
+            {
+                return false;
             }
             self.timestamp.is_none() || dt_offset == guessed_offset
         };

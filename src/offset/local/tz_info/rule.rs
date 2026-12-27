@@ -293,12 +293,12 @@ fn parse_hhmmss(cursor: &mut Cursor) -> Result<(i32, i32, i32), Error> {
 /// Parse signed hours, minutes and seconds
 fn parse_signed_hhmmss(cursor: &mut Cursor) -> Result<(i32, i32, i32, i32), Error> {
     let mut sign = 1;
-    if let Some(&c) = cursor.peek() {
-        if c == b'+' || c == b'-' {
-            cursor.read_exact(1)?;
-            if c == b'-' {
-                sign = -1;
-            }
+    if let Some(&c) = cursor.peek()
+        && (c == b'+' || c == b'-')
+    {
+        cursor.read_exact(1)?;
+        if c == b'-' {
+            sign = -1;
         }
     }
 

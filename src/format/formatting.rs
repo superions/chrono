@@ -528,9 +528,9 @@ pub(crate) fn write_rfc3339(
         SecondsFormat::Nanos => write!(w, ".{nano:09}")?,
         SecondsFormat::AutoSi => {
             if nano == 0 {
-            } else if nano % 1_000_000 == 0 {
+            } else if nano.is_multiple_of(1_000_000) {
                 write!(w, ".{:03}", nano / 1_000_000)?
-            } else if nano % 1_000 == 0 {
+            } else if nano.is_multiple_of(1_000) {
                 write!(w, ".{:06}", nano / 1_000)?
             } else {
                 write!(w, ".{nano:09}")?

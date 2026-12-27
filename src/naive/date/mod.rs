@@ -696,11 +696,12 @@ impl NaiveDate {
         // This way `DateTime:checked_(add|sub)_days(Days::new(0))` can be a no-op on dates were the
         // local datetime is beyond `NaiveDate::{MIN, MAX}.
         const ORDINAL_MASK: i32 = 0b1_1111_1111_0000;
-        if let Some(ordinal) = ((self.yof() & ORDINAL_MASK) >> 4).checked_add(days) {
-            if ordinal > 0 && ordinal <= (365 + self.leap_year() as i32) {
-                let year_and_flags = self.yof() & !ORDINAL_MASK;
-                return Some(NaiveDate::from_yof(year_and_flags | (ordinal << 4)));
-            }
+        if let Some(ordinal) = ((self.yof() & ORDINAL_MASK) >> 4).checked_add(days)
+            && ordinal > 0
+            && ordinal <= (365 + self.leap_year() as i32)
+        {
+            let year_and_flags = self.yof() & !ORDINAL_MASK;
+            return Some(NaiveDate::from_yof(year_and_flags | (ordinal << 4)));
         }
         // do the full check
         let year = self.year();

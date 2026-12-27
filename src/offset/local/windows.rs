@@ -47,9 +47,9 @@ fn tz_info_for_year(year: i32) -> Option<WindowsTzInfo> {
     // for years beyond.
     let ref_year = year.clamp(1601, 30827) as u16;
     let mut tz_info = TIME_ZONE_INFORMATION::default();
-    // SAFETY: `ptr::null()` requests the current system time zone, and `&mut tz_info`
+    // SAFETY: `ptr::null_mut()` requests the current system time zone, and `&mut tz_info`
     // points to an initialized, writable `TIME_ZONE_INFORMATION`.
-    let ok = unsafe { GetTimeZoneInformationForYear(ref_year, ptr::null(), &mut tz_info) };
+    let ok = unsafe { GetTimeZoneInformationForYear(ref_year, ptr::null_mut(), &mut tz_info) };
     if ok == 0 {
         return None;
     }

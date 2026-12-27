@@ -1,6 +1,6 @@
 [package]
 name = "chrono"
-version = "0.5.0"
+version = "0.5.1"
 publish = false
 description = "Date and time library for Rust"
 repository = "https://github.com/superions/chrono"
@@ -10,7 +10,7 @@ readme = "README.md"
 license = "MIT OR Apache-2.0"
 include = ["src/*", "tests/*.rs", "LICENSE.txt", "CITATION.cff", "MIGRATION.md"]
 edition = "2024"
-rust-version = "1.85.0"
+rust-version = "1.95"
 
 [lib]
 name = "chrono"
@@ -39,7 +39,7 @@ wasm-bindgen = { version = "0.2", optional = true }
 js-sys = { version = "0.3", optional = true }       # contains FFI bindings for the JS Date API
 
 [target.'cfg(windows)'.dependencies]
-windows-link = { version = "0.2", optional = true }
+windows-link = { version = "0.101", optional = true }
 
 # MSVC links the firmware logging markers even when no log statement runs.
 # The host test backend supplies them without requiring an embedded linker script.
@@ -53,7 +53,7 @@ iana-time-zone = { version = "0.1.45", optional = true, features = ["fallback"] 
 serde_json = { version = "1" }
 serde_derive = { version = "1", default-features = false }
 postcard = { version = "1", default-features = false, features = ["alloc"] }
-windows-bindgen = { version = "0.66" }
+windows-bindgen = { version = "0.104" }
 
 [target.'cfg(all(target_family = "wasm", not(any(target_os = "emscripten", target_os = "wasi"))))'.dev-dependencies]
 wasm-bindgen-test = "0.3"

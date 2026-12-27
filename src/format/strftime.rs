@@ -667,17 +667,13 @@ impl<'a> StrftimeItems<'a> {
         fallback: &'static [Item<'static>],
         in_locale: bool,
     ) -> Item<'a> {
-        if !in_locale {
-            if let Some(locale) = self.locale {
-                if self.locale_str.is_empty() {
-                    if let Some((fmt_str, item)) =
-                        self.parse_next_item(localized_fmt_str(locale), true)
-                    {
-                        self.locale_str = fmt_str;
-                        return item;
-                    }
-                }
-            }
+        if !in_locale
+            && let Some(locale) = self.locale
+            && self.locale_str.is_empty()
+            && let Some((fmt_str, item)) = self.parse_next_item(localized_fmt_str(locale), true)
+        {
+            self.locale_str = fmt_str;
+            return item;
         }
         self.queue = &fallback[1..];
         fallback[0].clone()

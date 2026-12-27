@@ -1,6 +1,6 @@
 //! Rust parser of ZoneInfoDb(`tzdata`) on Android and OpenHarmony
 //!
-//! Ported from: https://android.googlesource.com/platform/prebuilts/fullsdk/sources/+/refs/heads/androidx-appcompat-release/android-34/com/android/i18n/timezone/ZoneInfoDb.java
+//! Ported from: <https://android.googlesource.com/platform/prebuilts/fullsdk/sources/+/refs/heads/androidx-appcompat-release/android-34/com/android/i18n/timezone/ZoneInfoDb.java>
 #[cfg(any(target_os = "android", target_env = "ohos"))]
 use std::fs::File;
 use std::{
@@ -38,10 +38,10 @@ fn open_android_tz_data_file() -> Result<File> {
         // Default root path: /system
         ("ANDROID_ROOT", "/usr/share/zoneinfo"),
     ] {
-        if let Ok(env_value) = std::env::var(env_var) {
-            if let Ok(file) = open_regular_file(format!("{}{}/tzdata", env_value, path)) {
-                return Ok(file);
-            }
+        if let Ok(env_value) = std::env::var(env_var)
+            && let Ok(file) = open_regular_file(format!("{}{}/tzdata", env_value, path))
+        {
+            return Ok(file);
         }
     }
     Err(Error::from(std::io::ErrorKind::NotFound))
@@ -132,12 +132,13 @@ impl TzDataIndexes {
         reader.seek(SeekFrom::Start(u64::from(header.index_offset)))?;
         let mut buf = vec![0; index_len as usize];
         reader.read_exact(&mut buf)?;
-        // replace chunks_exact with array_chunks when it's stable. A trailing partial chunk
-        // (when the index region size is not a multiple of `ENTRY_LEN`) is not a valid entry
-        // and must be skipped, otherwise the slicing below reads out of bounds.
+        // A trailing partial chunk (when the index region size is not a multiple of `ENTRY_LEN`)
+        // is not a valid entry and must be skipped, otherwise the slicing below reads out of bounds.
         Ok(TzDataIndexes {
             indexes: buf
-                .chunks_exact(ENTRY_LEN)
+                .as_chunks::<ENTRY_LEN>()
+                .0
+                .iter()
                 .filter_map(|chunk| {
                     CStr::from_bytes_until_nul(&chunk[..TZ_NAME_LEN]).ok().map(|name| {
                         let name = name.to_bytes().to_vec().into_boxed_slice();

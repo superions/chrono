@@ -37,7 +37,7 @@ pub(super) fn parse(bytes: &[u8]) -> Result<TimeZone, Error> {
     }
 
     let mut local_time_types = Vec::with_capacity(state.header.type_count);
-    for arr in state.local_time_types.chunks_exact(6) {
+    for arr in state.local_time_types.as_chunks::<6>().0 {
         let ut_offset = read_be_i32(&arr[..4])?;
 
         let is_dst = match arr[4] {
@@ -226,19 +226,17 @@ impl Header {
     }
 }
 
-/// A `Cursor` contains a slice of a buffer and a read count.
+/// A `Cursor` contains a slice of remaining bytes to read from a buffer.
 #[derive(Debug, Eq, PartialEq)]
 pub(crate) struct Cursor<'a> {
     /// Slice representing the remaining data to be read
     remaining: &'a [u8],
-    /// Number of already read bytes
-    read_count: usize,
 }
 
 impl<'a> Cursor<'a> {
     /// Construct a new `Cursor` from remaining data
     pub(crate) const fn new(remaining: &'a [u8]) -> Self {
-        Self { remaining, read_count: 0 }
+        Self { remaining }
     }
 
     pub(crate) fn peek(&self) -> Option<&u8> {
@@ -261,21 +259,6 @@ impl<'a> Cursor<'a> {
         Ok(u32::from_be_bytes(buf))
     }
 
-    #[cfg(target_env = "ohos")]
-    pub(crate) fn seek_after(&mut self, offset: usize) -> Result<usize, io::Error> {
-        if offset < self.read_count {
-            return Err(io::Error::from(ErrorKind::UnexpectedEof));
-        }
-        match self.remaining.get((offset - self.read_count)..) {
-            Some(remaining) => {
-                self.remaining = remaining;
-                self.read_count = offset;
-                Ok(offset)
-            }
-            _ => Err(io::Error::from(ErrorKind::UnexpectedEof)),
-        }
-    }
-
     // Header counts are u32, but the corresponding byte length may not fit on
     // 32-bit platforms. See n0liu's report and patch in chronotope/chrono#1812.
     fn read_records(&mut self, count: usize, width: usize) -> Result<&'a [u8], Error> {
@@ -283,12 +266,11 @@ impl<'a> Cursor<'a> {
         Ok(self.read_exact(bytes)?)
     }
 
-    /// Read exactly `count` bytes, reducing remaining data and incrementing read count
+    /// Read exactly `count` bytes, reducing remaining data
     pub(crate) fn read_exact(&mut self, count: usize) -> Result<&'a [u8], io::Error> {
         match (self.remaining.get(..count), self.remaining.get(count..)) {
             (Some(result), Some(remaining)) => {
                 self.remaining = remaining;
-                self.read_count += count;
                 Ok(result)
             }
             _ => Err(io::Error::from(ErrorKind::UnexpectedEof)),

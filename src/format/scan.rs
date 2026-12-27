@@ -240,10 +240,8 @@ pub(crate) fn timezone_offset<F>(
 where
     F: FnMut(&str) -> ParseResult<&str>,
 {
-    if allow_zulu {
-        if let Some(&b'Z' | &b'z') = s.as_bytes().first() {
-            return Ok((&s[1..], 0));
-        }
+    if allow_zulu && let Some(&b'Z' | &b'z') = s.as_bytes().first() {
+        return Ok((&s[1..], 0));
     }
 
     const fn digits(s: &str) -> ParseResult<(u8, u8)> {
@@ -315,21 +313,20 @@ where
     };
 
     let mut seconds = hours * 3600 + minutes * 60;
-    if precision == OffsetPrecision::OptionalSeconds {
-        if let Some(tail) = s.strip_prefix(':') {
-            // Leave other text untouched for parse_and_remainder and following items.
-            if let Ok((rest, value @ 0..=59)) = number(tail, 2, 2) {
-                seconds += value as i32;
-                s = rest;
-            }
-        }
+    // Leave other text untouched for parse_and_remainder and following items.
+    if precision == OffsetPrecision::OptionalSeconds
+        && let Some(tail) = s.strip_prefix(':')
+        && let Ok((rest, value @ 0..=59)) = number(tail, 2, 2)
+    {
+        seconds += value as i32;
+        s = rest;
     }
     // Apply the sign last so that -00:00:30 remains negative.
     Ok((s, if negative { -seconds } else { seconds }))
 }
 
 /// Same as `timezone_offset` but also allows for RFC 2822 legacy timezones.
-/// May return `None` which indicates an insufficient offset data (i.e. `-0000`).
+/// Returns `0` for `-0000` and RFC 2822 single-letter military zones (except `J`).
 /// See [RFC 2822 Section 4.3].
 ///
 /// [RFC 2822 Section 4.3]: https://tools.ietf.org/html/rfc2822#section-4.3
@@ -357,11 +354,11 @@ pub(super) fn timezone_offset_2822(s: &str) -> ParseResult<(&str, i32)> {
             return offset_hours(-7);
         } else if name.eq_ignore_ascii_case(b"pst") {
             return offset_hours(-8);
-        } else if name.len() == 1 {
-            if let b'a'..=b'i' | b'k'..=b'y' | b'A'..=b'I' | b'K'..=b'Y' = name[0] {
-                // recommended by RFC 2822: consume but treat it as -0000
-                return Ok((s, 0));
-            }
+        } else if name.len() == 1
+            && let b'a'..=b'i' | b'k'..=b'y' | b'A'..=b'I' | b'K'..=b'Y' = name[0]
+        {
+            // recommended by RFC 2822: consume but treat it as -0000
+            return Ok((s, 0));
         }
         Err(INVALID)
     } else {

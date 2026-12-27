@@ -1,7 +1,9 @@
 //! Application code uses 0.5 directly. All three libraries still request 0.4.
 
 use async_graphql::{EmptyMutation, EmptySubscription, Object, Request, Schema, Variables, value};
-use chrono::{DateTime, FixedOffset, Utc, serde::ts_nanoseconds};
+use chrono::{DateTime, FixedOffset, Month, Utc, Weekday, serde::ts_nanoseconds};
+use num_traits::FromPrimitive;
+use serde::{Deserialize, Serialize};
 use serde_json::json;
 use sqlx::{Connection, PgConnection, SqliteConnection};
 
@@ -14,8 +16,69 @@ impl Query {
     }
 }
 
+#[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
+struct BridgeTimestampSerde {
+    #[serde(with = "chrono04::serde::ts_seconds")]
+    sec: DateTime<Utc>,
+    #[serde(with = "chrono04::serde::ts_seconds_option")]
+    sec_opt: Option<DateTime<Utc>>,
+    #[serde(with = "chrono04::serde::ts_milliseconds")]
+    milli: DateTime<Utc>,
+    #[serde(with = "chrono04::serde::ts_milliseconds_option")]
+    milli_opt: Option<DateTime<Utc>>,
+    #[serde(with = "chrono04::serde::ts_microseconds")]
+    micro: DateTime<Utc>,
+    #[serde(with = "chrono04::serde::ts_microseconds_option")]
+    micro_opt: Option<DateTime<Utc>>,
+    #[serde(with = "chrono04::serde::ts_nanoseconds")]
+    nano: DateTime<Utc>,
+    #[serde(with = "chrono04::serde::ts_nanoseconds_option")]
+    nano_opt: Option<DateTime<Utc>>,
+}
+
+fn check_bridge_traits_and_serde() -> Result<(), Box<dyn std::error::Error>> {
+    // The 0.4 bridge unconditionally enables `num-traits` so 0.4 callers retain FromPrimitive.
+    assert_eq!(chrono04::Month::from_u32(2), Some(Month::February));
+    assert_eq!(chrono04::Month::from_u32(0), None);
+    assert_eq!(chrono04::Month::from_u32(13), None);
+    assert_eq!(chrono04::Weekday::from_u32(0), Some(Weekday::Mon));
+    assert_eq!(chrono04::Weekday::from_u32(6), Some(Weekday::Sun));
+    assert_eq!(chrono04::Weekday::from_u32(7), None);
+
+    // Exercise every chrono04::serde::ts_* adapter on 0.5 DateTime<Utc> values (including pre-1970).
+    let sample = BridgeTimestampSerde {
+        sec: DateTime::from_timestamp(-42, 0).unwrap(),
+        sec_opt: Some(DateTime::from_timestamp(1_700_000_000, 0).unwrap()),
+        milli: DateTime::from_timestamp(-1, 500_000_000).unwrap(),
+        milli_opt: None,
+        micro: DateTime::from_timestamp(-1, 999_999_000).unwrap(),
+        micro_opt: Some(DateTime::from_timestamp(0, 123_000).unwrap()),
+        nano: DateTime::from_timestamp(-1, 999_999_999).unwrap(),
+        nano_opt: Some(DateTime::from_timestamp(946_684_800, 123_456_789).unwrap()),
+    };
+    let encoded = serde_json::to_value(&sample)?;
+    assert_eq!(
+        encoded,
+        json!({
+            "sec": -42,
+            "sec_opt": 1_700_000_000_i64,
+            "milli": -500,
+            "milli_opt": null,
+            "micro": -1,
+            "micro_opt": 123,
+            "nano": -1,
+            "nano_opt": 946_684_800_123_456_789_i64,
+        })
+    );
+    let decoded: BridgeTimestampSerde = serde_json::from_value(encoded)?;
+    assert_eq!(decoded, sample);
+    Ok(())
+}
+
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
+    check_bridge_traits_and_serde()?;
+
     // A cast or conversion here would hide a split in type identity.
     let schedule: cron::Schedule = "0 0 0 29 2 *".parse()?;
     let start: chrono04::DateTime<FixedOffset> =
@@ -70,4 +133,14 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     sqlite.close().await?;
     db.close().await?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::check_bridge_traits_and_serde;
+
+    #[test]
+    fn bridge_traits_and_serde() {
+        check_bridge_traits_and_serde().unwrap();
+    }
 }

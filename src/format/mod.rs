@@ -219,7 +219,8 @@ pub enum Fixed {
     Nanosecond9,
     /// Timezone name.
     ///
-    /// It does not support parsing, its use in the parser is an immediate failure.
+    /// When parsing, skips any contiguous non-whitespace characters without
+    /// setting the timezone offset (similar to glibc `strptime`).
     TimezoneName,
     /// Offset from the local time to UTC (`+09:00` or `-04:00` or `+00:00`).
     ///

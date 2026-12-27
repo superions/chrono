@@ -28,7 +28,15 @@ mod inner;
 mod inner;
 
 #[cfg(all(windows, feature = "clock"))]
-#[allow(unreachable_pub)]
+#[allow(
+    non_snake_case,
+    non_upper_case_globals,
+    non_camel_case_types,
+    dead_code,
+    unreachable_pub,
+    clippy::all,
+    clippy::undocumented_unsafe_blocks
+)]
 mod win_bindings;
 
 #[cfg(all(
@@ -73,12 +81,12 @@ mod inner {
     fn offset_from_js_minutes(offset_minutes: f64) -> FixedOffset {
         if offset_minutes.is_finite() {
             let truncated = offset_minutes.trunc();
-            if truncated >= i32::MIN as f64 && truncated <= i32::MAX as f64 {
-                if let Some(offset) =
+            if truncated >= i32::MIN as f64
+                && truncated <= i32::MAX as f64
+                && let Some(offset) =
                     (truncated as i32).checked_mul(60).and_then(FixedOffset::west_opt)
-                {
-                    return offset;
-                }
+            {
+                return offset;
             }
         }
         FixedOffset::east_opt(0).unwrap()
@@ -493,14 +501,15 @@ fn collect_windows_transitions(
                 transitions.extend(prev_tr.into_iter().filter(|t| t.transition_utc >= cutoff));
             }
         }
-    } else if dt.month() == 12 && dt.day() >= 30 && year < NaiveDate::MAX.year() {
-        if let Some(next) = for_year(year + 1) {
-            let mut next_tr = Vec::with_capacity(2);
-            if next.push_transitions(&mut next_tr) {
-                let cutoff =
-                    NaiveDate::from_ymd_opt(year + 1, 1, 3).unwrap().and_time(NaiveTime::MIN);
-                transitions.extend(next_tr.into_iter().filter(|t| t.transition_utc < cutoff));
-            }
+    } else if dt.month() == 12
+        && dt.day() >= 30
+        && year < NaiveDate::MAX.year()
+        && let Some(next) = for_year(year + 1)
+    {
+        let mut next_tr = Vec::with_capacity(2);
+        if next.push_transitions(&mut next_tr) {
+            let cutoff = NaiveDate::from_ymd_opt(year + 1, 1, 3).unwrap().and_time(NaiveTime::MIN);
+            transitions.extend(next_tr.into_iter().filter(|t| t.transition_utc < cutoff));
         }
     }
 

@@ -8,11 +8,11 @@ crates.io is maintained separately. See the [upstream maintenance notice](https:
 
 ## Installation
 
-For a standalone application on Rust 1.85 or newer:
+For a standalone application on Rust 1.95 or newer:
 
 ```toml
 [dependencies]
-chrono = { git = "https://github.com/superions/chrono.git", tag = "v0.5.0", version = "=0.5.0" }
+chrono = { git = "https://github.com/superions/chrono.git", tag = "v0.5.1", version = "=0.5.1" }
 ```
 
 ```rust
@@ -79,7 +79,7 @@ Optional features:
 
 ## Rust version requirements
 
-The Minimum Supported Rust Version (MSRV) is currently **Rust 1.85.0**.
+The Minimum Supported Rust Version (MSRV) is currently **Rust 1.95**.
 
 The 0.5.x line keeps this minimum. CI checks the core with and without optional features.
 

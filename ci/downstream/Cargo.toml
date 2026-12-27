@@ -6,9 +6,11 @@ publish = false
 
 [dependencies]
 async-graphql = { version = "=7.2.1", default-features = false, features = ["chrono"] }
-chrono = { path = "../..", version = "=0.5.0", features = ["serde"] }
-chrono04 = { package = "chrono", version = "=0.4.47" }
+chrono = { path = "../..", version = "=0.5.1", features = ["serde"] }
+chrono04 = { package = "chrono", version = "=0.4.47", features = ["serde"] }
 cron = "=0.17.0"
+num-traits = "0.2"
+serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sqlx = { version = "=0.9.1", default-features = false, features = ["chrono", "postgres", "sqlite", "runtime-tokio"] }
 tokio = { version = "1", features = ["macros", "rt"] }
