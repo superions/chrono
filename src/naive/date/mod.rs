@@ -2403,7 +2403,7 @@ impl defmt::Format for NaiveDate {
         } else {
             // ISO 8601 requires the explicit sign for out-of-range years
             let sign = ['+', '-'][(year < 0) as usize];
-            defmt::write!(fmt, "{}{:05}", sign, year.abs());
+            defmt::write!(fmt, "{}{:04}", sign, year.unsigned_abs());
         }
 
         defmt::write!(fmt, "-{:02}-{:02}", mdf.month(), mdf.day());

@@ -441,9 +441,9 @@ impl<Tz: TimeZone> DateTime<Tz> {
     /// - The resulting local datetime would be out of range (unless `months` is zero).
     #[must_use]
     pub fn checked_add_months(self, months: Months) -> Option<DateTime<Tz>> {
-        // `NaiveDate::checked_add_months` has a fast path for `Months(0)` that does not validate
-        // the resulting date, with which we can return `Some` even for an out of range local
-        // datetime.
+        if months == Months::new(0) {
+            return Some(self);
+        }
         self.overflowing_naive_local()
             .checked_add_months(months)?
             .and_local_timezone(Tz::from_offset(&self.offset))
@@ -478,9 +478,9 @@ impl<Tz: TimeZone> DateTime<Tz> {
     /// - The resulting local datetime would be out of range (unless `months` is zero).
     #[must_use]
     pub fn checked_sub_months(self, months: Months) -> Option<DateTime<Tz>> {
-        // `NaiveDate::checked_sub_months` has a fast path for `Months(0)` that does not validate
-        // the resulting date, with which we can return `Some` even for an out of range local
-        // datetime.
+        if months == Months::new(0) {
+            return Some(self);
+        }
         self.overflowing_naive_local()
             .checked_sub_months(months)?
             .and_local_timezone(Tz::from_offset(&self.offset))
@@ -521,9 +521,9 @@ impl<Tz: TimeZone> DateTime<Tz> {
     /// - The resulting local datetime would be out of range (unless `days` is zero).
     #[must_use]
     pub fn checked_sub_days(self, days: Days) -> Option<Self> {
-        // `NaiveDate::add_days` has a fast path if the result remains within the same year, that
-        // does not validate the resulting date. This allows us to return `Some` even for an out of
-        // range local datetime when adding `Days(0)`.
+        if days == Days::new(0) {
+            return Some(self);
+        }
         self.overflowing_naive_local()
             .checked_sub_days(days)
             .and_then(|dt| self.timezone().from_local_datetime(&dt).single())
@@ -660,8 +660,14 @@ impl<Tz: TimeZone> DateTime<Tz> {
     #[must_use]
     pub fn to_rfc3339_opts(&self, secform: SecondsFormat, use_z: bool) -> String {
         let mut result = String::with_capacity(38);
-        write_rfc3339(&mut result, self.naive_local(), self.offset.fix(), secform, use_z)
-            .expect("writing rfc3339 datetime to string should never fail");
+        write_rfc3339(
+            &mut result,
+            self.overflowing_naive_local(),
+            self.offset.fix(),
+            secform,
+            use_z,
+        )
+        .expect("writing rfc3339 datetime to string should never fail");
         result
     }
 

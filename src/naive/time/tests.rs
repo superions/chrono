@@ -376,3 +376,16 @@ fn test_overflowing_offset() {
     assert_eq!(t.overflowing_add_offset(positive_offset).0, t + positive_offset);
     assert_eq!(t.overflowing_sub_offset(positive_offset).0, t - positive_offset);
 }
+
+#[test]
+fn test_naive_time_std_duration_two_day_leap_escape() {
+    use core::time::Duration;
+
+    let leap = NaiveTime::from_hms_milli_opt(23, 59, 59, 1_000).unwrap();
+    let two_days_std = Duration::from_secs(2 * 86_400);
+    let two_days_td = TimeDelta::days(2);
+    assert_eq!(leap + two_days_std, leap + two_days_td);
+    assert_eq!(leap - two_days_std, leap - two_days_td);
+    assert_eq!(leap + Duration::ZERO, leap);
+    assert_eq!(leap - Duration::ZERO, leap);
+}

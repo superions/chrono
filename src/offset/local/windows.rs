@@ -8,101 +8,27 @@
 // option. This file may not be copied, modified, or distributed
 // except according to those terms.
 
-use std::cmp::Ordering;
 use std::ptr;
 
 use super::win_bindings::{GetTimeZoneInformationForYear, SYSTEMTIME, TIME_ZONE_INFORMATION};
 
-use crate::offset::local::{Transition, lookup_with_dst_transitions};
-use crate::{Datelike, FixedOffset, MappedLocalTime, NaiveDate, NaiveDateTime, NaiveTime, Weekday};
+use crate::offset::local::{
+    WindowsTzInfo, lookup_local_with_windows_tz, lookup_utc_with_windows_tz,
+};
+use crate::{FixedOffset, MappedLocalTime, NaiveDate, NaiveDateTime, NaiveTime, Weekday};
 
 // We don't use `SystemTimeToTzSpecificLocalTime` because it doesn't support the same range of dates
 // as Chrono. Also it really isn't that difficult to work out the correct offset from the provided
-// DST rules.
-//
-// This method uses `overflowing_sub_offset` because it is no problem if the transition time in UTC
-// falls a couple of hours inside the buffer space around the `NaiveDateTime` range (although it is
-// very theoretical to have a transition at midnight around `NaiveDate::(MIN|MAX)`.
+// DST rules, checking neighboring years on Dec 31 / Jan 1 year-boundary transitions.
 pub(super) fn offset_from_utc_datetime(utc: &NaiveDateTime) -> MappedLocalTime<FixedOffset> {
-    // Using a `TzInfo` based on the year of an UTC datetime is technically wrong, we should be
-    // using the rules for the year of the corresponding local time. But this matches what
-    // `SystemTimeToTzSpecificLocalTime` is documented to do.
-    let tz_info = match TzInfo::for_year(utc.year()) {
-        Some(tz_info) => tz_info,
-        None => return MappedLocalTime::Single(FixedOffset::east_opt(0).unwrap()),
-    };
-    let offset = match (tz_info.std_transition, tz_info.dst_transition) {
-        (Some(std_transition), Some(dst_transition)) => {
-            let std_transition_utc = std_transition.overflowing_sub_offset(tz_info.dst_offset);
-            let dst_transition_utc = dst_transition.overflowing_sub_offset(tz_info.std_offset);
-            if dst_transition_utc < std_transition_utc {
-                match utc >= &dst_transition_utc && utc < &std_transition_utc {
-                    true => tz_info.dst_offset,
-                    false => tz_info.std_offset,
-                }
-            } else {
-                match utc >= &std_transition_utc && utc < &dst_transition_utc {
-                    true => tz_info.std_offset,
-                    false => tz_info.dst_offset,
-                }
-            }
-        }
-        (Some(std_transition), None) => {
-            let std_transition_utc = std_transition.overflowing_sub_offset(tz_info.dst_offset);
-            match utc < &std_transition_utc {
-                true => tz_info.dst_offset,
-                false => tz_info.std_offset,
-            }
-        }
-        (None, Some(dst_transition)) => {
-            let dst_transition_utc = dst_transition.overflowing_sub_offset(tz_info.std_offset);
-            match utc < &dst_transition_utc {
-                true => tz_info.std_offset,
-                false => tz_info.dst_offset,
-            }
-        }
-        (None, None) => tz_info.std_offset,
-    };
-    MappedLocalTime::Single(offset)
+    lookup_utc_with_windows_tz(*utc, tz_info_for_year)
 }
 
 // We don't use `TzSpecificLocalTimeToSystemTime` because it doesn't let us choose how to handle
 // ambiguous cases (during a DST transition). Instead we get the timezone information for the
-// current year and compute it ourselves, like we do on Unix.
+// current year (and neighboring year across Dec 31 / Jan 1 boundaries) and compute it ourselves.
 pub(super) fn offset_from_local_datetime(local: &NaiveDateTime) -> MappedLocalTime<FixedOffset> {
-    let tz_info = match TzInfo::for_year(local.year()) {
-        Some(tz_info) => tz_info,
-        None => return MappedLocalTime::None,
-    };
-    // Create a sorted slice of transitions and use `lookup_with_dst_transitions`.
-    match (tz_info.std_transition, tz_info.dst_transition) {
-        (Some(std_transition), Some(dst_transition)) => {
-            let std_transition =
-                Transition::new(std_transition, tz_info.dst_offset, tz_info.std_offset);
-            let dst_transition =
-                Transition::new(dst_transition, tz_info.std_offset, tz_info.dst_offset);
-            let transitions = match std_transition.cmp(&dst_transition) {
-                Ordering::Less => [std_transition, dst_transition],
-                Ordering::Greater => [dst_transition, std_transition],
-                Ordering::Equal => {
-                    // This doesn't make sense. Let's just return the standard offset.
-                    return MappedLocalTime::Single(tz_info.std_offset);
-                }
-            };
-            lookup_with_dst_transitions(&transitions, *local)
-        }
-        (Some(std_transition), None) => {
-            let transitions =
-                [Transition::new(std_transition, tz_info.dst_offset, tz_info.std_offset)];
-            lookup_with_dst_transitions(&transitions, *local)
-        }
-        (None, Some(dst_transition)) => {
-            let transitions =
-                [Transition::new(dst_transition, tz_info.std_offset, tz_info.dst_offset)];
-            lookup_with_dst_transitions(&transitions, *local)
-        }
-        (None, None) => MappedLocalTime::Single(tz_info.std_offset),
-    }
+    lookup_local_with_windows_tz(*local, tz_info_for_year)
 }
 
 // The basis for Windows timezone and DST support has been in place since Windows 2000. It does not
@@ -114,46 +40,33 @@ pub(super) fn offset_from_local_datetime(local: &NaiveDateTime) -> MappedLocalTi
 //
 // These details don't matter much, we just work with the offsets and transition dates Windows
 // returns through `GetTimeZoneInformationForYear` for a particular year.
-struct TzInfo {
-    // Offset from UTC during standard time.
-    std_offset: FixedOffset,
-    // Offset from UTC during daylight saving time.
-    dst_offset: FixedOffset,
-    // Transition from standard time to daylight saving time, given in local standard time.
-    std_transition: Option<NaiveDateTime>,
-    // Transition from daylight saving time to standard time, given in local daylight saving time.
-    dst_transition: Option<NaiveDateTime>,
-}
-
-impl TzInfo {
-    fn for_year(year: i32) -> Option<TzInfo> {
-        // The API limits years to 1601..=30827.
-        // Working with timezones and daylight saving time this far into the past or future makes
-        // little sense. But whatever is extrapolated for 1601 or 30827 is what can be extrapolated
-        // for years beyond.
-        let ref_year = year.clamp(1601, 30827) as u16;
-        let mut tz_info = TIME_ZONE_INFORMATION::default();
-        // SAFETY: `ptr::null()` requests the current system time zone, and `&mut tz_info`
-        // points to an initialized, writable `TIME_ZONE_INFORMATION`.
-        let ok = unsafe { GetTimeZoneInformationForYear(ref_year, ptr::null(), &mut tz_info) };
-        if ok == 0 {
-            return None;
-        }
-        let std_offset = (tz_info.Bias)
-            .checked_add(tz_info.StandardBias)
-            .and_then(|o| o.checked_mul(60))
-            .and_then(FixedOffset::west_opt)?;
-        let dst_offset = (tz_info.Bias)
-            .checked_add(tz_info.DaylightBias)
-            .and_then(|o| o.checked_mul(60))
-            .and_then(FixedOffset::west_opt)?;
-        Some(TzInfo {
-            std_offset,
-            dst_offset,
-            std_transition: naive_date_time_from_system_time(tz_info.StandardDate, year).ok()?,
-            dst_transition: naive_date_time_from_system_time(tz_info.DaylightDate, year).ok()?,
-        })
+fn tz_info_for_year(year: i32) -> Option<WindowsTzInfo> {
+    // The API limits years to 1601..=30827.
+    // Working with timezones and daylight saving time this far into the past or future makes
+    // little sense. But whatever is extrapolated for 1601 or 30827 is what can be extrapolated
+    // for years beyond.
+    let ref_year = year.clamp(1601, 30827) as u16;
+    let mut tz_info = TIME_ZONE_INFORMATION::default();
+    // SAFETY: `ptr::null()` requests the current system time zone, and `&mut tz_info`
+    // points to an initialized, writable `TIME_ZONE_INFORMATION`.
+    let ok = unsafe { GetTimeZoneInformationForYear(ref_year, ptr::null(), &mut tz_info) };
+    if ok == 0 {
+        return None;
     }
+    let std_offset = (tz_info.Bias)
+        .checked_add(tz_info.StandardBias)
+        .and_then(|o| o.checked_mul(60))
+        .and_then(FixedOffset::west_opt)?;
+    let dst_offset = (tz_info.Bias)
+        .checked_add(tz_info.DaylightBias)
+        .and_then(|o| o.checked_mul(60))
+        .and_then(FixedOffset::west_opt)?;
+    Some(WindowsTzInfo {
+        std_offset,
+        dst_offset,
+        std_transition: naive_date_time_from_system_time(tz_info.StandardDate, year).ok()?,
+        dst_transition: naive_date_time_from_system_time(tz_info.DaylightDate, year).ok()?,
+    })
 }
 
 /// Resolve a `SYSTEMTIME` object to an `Option<NaiveDateTime>`.

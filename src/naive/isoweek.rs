@@ -160,7 +160,7 @@ impl defmt::Format for IsoWeek {
         } else {
             // ISO 8601 requires the explicit sign for out-of-range years
             let sign = ['+', '-'][(year < 0) as usize];
-            defmt::write!(fmt, "{}{:05}-W{:02}", sign, year.abs(), week)
+            defmt::write!(fmt, "{}{:04}-W{:02}", sign, year.unsigned_abs(), week)
         }
     }
 }

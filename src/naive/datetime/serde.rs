@@ -184,9 +184,8 @@ pub mod ts_nanoseconds {
         where
             E: de::Error,
         {
-            DateTime::from_timestamp((value / 1_000_000_000) as i64, (value % 1_000_000_000) as u32)
-                .map(|dt| dt.naive_utc())
-                .ok_or_else(|| invalid_ts(value))
+            let value = i64::try_from(value).map_err(|_| invalid_ts(value))?;
+            self.visit_i64(value)
         }
     }
 }
@@ -1300,5 +1299,20 @@ mod tests {
         let actual = deserialize::<Test>(&(bytes)).unwrap();
 
         assert_eq!(expected, actual);
+    }
+
+    #[test]
+    fn test_naive_ts_nanoseconds_rejects_above_i64_max() {
+        #[derive(Debug, Deserialize, Serialize)]
+        struct S {
+            #[serde(with = "crate::naive::serde::ts_nanoseconds")]
+            time: NaiveDateTime,
+        }
+        let max_ok = format!(r#"{{"time":{}}}"#, i64::MAX);
+        let parsed: S = serde_json::from_str(&max_ok).unwrap();
+        assert_eq!(serde_json::to_string(&parsed).unwrap(), max_ok);
+
+        let too_large = format!(r#"{{"time":{}}}"#, i64::MAX as u64 + 1);
+        assert!(serde_json::from_str::<S>(&too_large).is_err());
     }
 }

@@ -3,7 +3,7 @@
 
 //! The local (system) time zone.
 
-#[cfg(windows)]
+#[cfg(any(windows, test))]
 use std::cmp::Ordering;
 #[cfg(unix)]
 use std::fs::{self, File};
@@ -392,7 +392,7 @@ impl TimeZone for Local {
     }
 }
 
-#[cfg(windows)]
+#[cfg(any(windows, test))]
 #[derive(Copy, Clone, Eq, PartialEq)]
 struct Transition {
     transition_utc: NaiveDateTime,
@@ -400,7 +400,7 @@ struct Transition {
     offset_after: FixedOffset,
 }
 
-#[cfg(windows)]
+#[cfg(any(windows, test))]
 impl Transition {
     fn new(
         transition_local: NaiveDateTime,
@@ -415,23 +415,132 @@ impl Transition {
     }
 }
 
-#[cfg(windows)]
+#[cfg(any(windows, test))]
 impl PartialOrd for Transition {
     fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
         Some(self.cmp(other))
     }
 }
 
-#[cfg(windows)]
+#[cfg(any(windows, test))]
 impl Ord for Transition {
     fn cmp(&self, other: &Self) -> Ordering {
         self.transition_utc.cmp(&other.transition_utc)
     }
 }
 
+#[cfg(any(windows, test))]
+#[derive(Copy, Clone)]
+struct WindowsTzInfo {
+    std_offset: FixedOffset,
+    dst_offset: FixedOffset,
+    std_transition: Option<NaiveDateTime>,
+    dst_transition: Option<NaiveDateTime>,
+}
+
+#[cfg(any(windows, test))]
+impl WindowsTzInfo {
+    fn push_transitions(&self, out: &mut Vec<Transition>) -> bool {
+        match (self.std_transition, self.dst_transition) {
+            (Some(std_t), Some(dst_t)) => {
+                let std_tr = Transition::new(std_t, self.dst_offset, self.std_offset);
+                let dst_tr = Transition::new(dst_t, self.std_offset, self.dst_offset);
+                if std_tr == dst_tr {
+                    return false;
+                }
+                out.push(std_tr);
+                out.push(dst_tr);
+            }
+            (Some(std_t), None) => {
+                out.push(Transition::new(std_t, self.dst_offset, self.std_offset));
+            }
+            (None, Some(dst_t)) => {
+                out.push(Transition::new(dst_t, self.std_offset, self.dst_offset));
+            }
+            (None, None) => {}
+        }
+        true
+    }
+}
+
+/// Collect sorted transitions for `dt`'s year, including any transition from a neighboring year
+/// that falls close enough to Dec 31 / Jan 1 to affect `dt` across the year boundary.
+#[cfg(any(windows, test))]
+fn collect_windows_transitions(
+    dt: NaiveDateTime,
+    for_year: impl Fn(i32) -> Option<WindowsTzInfo>,
+) -> Option<(FixedOffset, Vec<Transition>)> {
+    use crate::Datelike;
+
+    let year = dt.year();
+    let tz_info = for_year(year)?;
+    let mut transitions = Vec::with_capacity(4);
+    if !tz_info.push_transitions(&mut transitions) {
+        return Some((tz_info.std_offset, Vec::new()));
+    }
+
+    // Only query a neighboring year when `dt` is within 2 days of a year boundary,
+    // and only merge transitions from that neighbor that lie near the boundary.
+    if dt.month() == 1 && dt.day() <= 2 && year > NaiveDate::MIN.year() {
+        if let Some(prev) = for_year(year - 1) {
+            let mut prev_tr = Vec::with_capacity(2);
+            if prev.push_transitions(&mut prev_tr) {
+                let cutoff =
+                    NaiveDate::from_ymd_opt(year - 1, 12, 30).unwrap().and_time(NaiveTime::MIN);
+                transitions.extend(prev_tr.into_iter().filter(|t| t.transition_utc >= cutoff));
+            }
+        }
+    } else if dt.month() == 12 && dt.day() >= 30 && year < NaiveDate::MAX.year() {
+        if let Some(next) = for_year(year + 1) {
+            let mut next_tr = Vec::with_capacity(2);
+            if next.push_transitions(&mut next_tr) {
+                let cutoff =
+                    NaiveDate::from_ymd_opt(year + 1, 1, 3).unwrap().and_time(NaiveTime::MIN);
+                transitions.extend(next_tr.into_iter().filter(|t| t.transition_utc < cutoff));
+            }
+        }
+    }
+
+    transitions.sort();
+    Some((tz_info.std_offset, transitions))
+}
+
+#[cfg(any(windows, test))]
+fn lookup_utc_with_windows_tz(
+    utc: NaiveDateTime,
+    for_year: impl Fn(i32) -> Option<WindowsTzInfo>,
+) -> MappedLocalTime<FixedOffset> {
+    let Some((std_offset, transitions)) = collect_windows_transitions(utc, for_year) else {
+        return MappedLocalTime::Single(FixedOffset::east_opt(0).unwrap());
+    };
+    if transitions.is_empty() {
+        return MappedLocalTime::Single(std_offset);
+    }
+    for t in &transitions {
+        if utc < t.transition_utc {
+            return MappedLocalTime::Single(t.offset_before);
+        }
+    }
+    MappedLocalTime::Single(transitions.last().unwrap().offset_after)
+}
+
+#[cfg(any(windows, test))]
+fn lookup_local_with_windows_tz(
+    local: NaiveDateTime,
+    for_year: impl Fn(i32) -> Option<WindowsTzInfo>,
+) -> MappedLocalTime<FixedOffset> {
+    let Some((std_offset, transitions)) = collect_windows_transitions(local, for_year) else {
+        return MappedLocalTime::None;
+    };
+    if transitions.is_empty() {
+        return MappedLocalTime::Single(std_offset);
+    }
+    lookup_with_dst_transitions(&transitions, local)
+}
+
 // Find the offsets for a local time given Windows transition data.
 // `transitions` must be sorted.
-#[cfg(windows)]
+#[cfg(any(windows, test))]
 fn lookup_with_dst_transitions(
     transitions: &[Transition],
     dt: NaiveDateTime,
@@ -747,6 +856,70 @@ mod tests {
         assert_eq!(
             lookup_with_dst_transitions(&transitions, NaiveDateTime::MIN),
             MappedLocalTime::Single(dst)
+        );
+    }
+
+    #[test]
+    fn test_windows_year_boundary_dst_transitions() {
+        use super::{WindowsTzInfo, lookup_local_with_windows_tz, lookup_utc_with_windows_tz};
+        use crate::{FixedOffset, MappedLocalTime, NaiveDate};
+
+        let ymdhms = |y, m, d, h, n, s| {
+            NaiveDate::from_ymd_opt(y, m, d).unwrap().and_hms_opt(h, n, s).unwrap()
+        };
+
+        // Case 1: Fall-back (fold) at Jan 1 00:30 local (+03:00 -> +02:00) spills into Dec 31 23:30..24:00.
+        let std_off = FixedOffset::east_opt(2 * 3600).unwrap();
+        let dst_off = FixedOffset::east_opt(3 * 3600).unwrap();
+        let fold_tz = |year| {
+            Some(WindowsTzInfo {
+                std_offset: std_off,
+                dst_offset: dst_off,
+                std_transition: Some(ymdhms(year, 1, 1, 0, 30, 0)),
+                dst_transition: Some(ymdhms(year, 3, 31, 2, 0, 0)),
+            })
+        };
+        // Local 2024-12-31 23:45 is inside the fold caused by 2025-01-01 00:30 transition.
+        assert_eq!(
+            lookup_local_with_windows_tz(ymdhms(2024, 12, 31, 23, 45, 0), fold_tz),
+            MappedLocalTime::Ambiguous(dst_off, std_off)
+        );
+        // UTC 2024-12-31 21:00 is before 2025's transition (21:30 UTC) -> +03:00.
+        assert_eq!(
+            lookup_utc_with_windows_tz(ymdhms(2024, 12, 31, 21, 0, 0), fold_tz),
+            MappedLocalTime::Single(dst_off)
+        );
+        // UTC 2024-12-31 22:00 is after 2025's transition (21:30 UTC) -> +02:00.
+        assert_eq!(
+            lookup_utc_with_windows_tz(ymdhms(2024, 12, 31, 22, 0, 0), fold_tz),
+            MappedLocalTime::Single(std_off)
+        );
+
+        // Case 2: Spring-forward (gap) at Dec 31 23:30 local (-02:00 -> -01:00) spills into Jan 1 00:00..00:30.
+        let std_w = FixedOffset::west_opt(2 * 3600).unwrap();
+        let dst_w = FixedOffset::west_opt(3600).unwrap();
+        let gap_tz = |year| {
+            Some(WindowsTzInfo {
+                std_offset: std_w,
+                dst_offset: dst_w,
+                std_transition: Some(ymdhms(year, 6, 1, 2, 0, 0)),
+                dst_transition: Some(ymdhms(year, 12, 31, 23, 30, 0)),
+            })
+        };
+        // Local 2025-01-01 00:15 falls in the gap started at 2024-12-31 23:30.
+        assert_eq!(
+            lookup_local_with_windows_tz(ymdhms(2025, 1, 1, 0, 15, 0), gap_tz),
+            MappedLocalTime::None
+        );
+        // UTC 2025-01-01 01:00 is before 2024's transition (2025-01-01 01:30 UTC) -> -02:00.
+        assert_eq!(
+            lookup_utc_with_windows_tz(ymdhms(2025, 1, 1, 1, 0, 0), gap_tz),
+            MappedLocalTime::Single(std_w)
+        );
+        // UTC 2025-01-01 02:00 is after 2024's transition (2025-01-01 01:30 UTC) -> -01:00.
+        assert_eq!(
+            lookup_utc_with_windows_tz(ymdhms(2025, 1, 1, 2, 0, 0), gap_tz),
+            MappedLocalTime::Single(dst_w)
         );
     }
 }

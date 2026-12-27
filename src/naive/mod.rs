@@ -208,15 +208,27 @@ impl NaiveWeek {
     }
 }
 
+impl NaiveWeek {
+    /// Day number (relative to CE) of the first day of this week, without overflowing
+    /// `NaiveDate::MIN` when the week straddles the minimum representable date.
+    #[inline]
+    const fn first_day_num(&self) -> i32 {
+        let start = self.start.num_days_from_monday() as i32;
+        let ref_day = self.date.weekday().num_days_from_monday() as i32;
+        let days = start - ref_day - if start > ref_day { 7 } else { 0 };
+        self.date.num_days_from_ce() + days
+    }
+}
+
 impl PartialEq for NaiveWeek {
     fn eq(&self, other: &Self) -> bool {
-        self.first_day() == other.first_day()
+        self.first_day_num() == other.first_day_num()
     }
 }
 
 impl Hash for NaiveWeek {
     fn hash<H: Hasher>(&self, state: &mut H) {
-        self.first_day().hash(state);
+        self.first_day_num().hash(state);
     }
 }
 

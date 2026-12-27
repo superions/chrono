@@ -1945,3 +1945,65 @@ fn nano_roundrip() {
         assert_eq!(nanos, nanos2);
     }
 }
+
+#[test]
+fn test_chrono_04_boundary_and_dst_zero_ops() {
+    use crate::{Days, Months};
+
+    // to_rfc3339_opts must not panic when naive_local() overflows MIN/MAX.
+    #[cfg(feature = "alloc")]
+    {
+        use crate::SecondsFormat;
+        let east = FixedOffset::east_opt(3600).unwrap();
+        let west = FixedOffset::west_opt(3600).unwrap();
+        let max_dt = DateTime::<Utc>::MAX_UTC.with_timezone(&east);
+        let min_dt = DateTime::<Utc>::MIN_UTC.with_timezone(&west);
+        assert_eq!(
+            max_dt.to_rfc3339_opts(SecondsFormat::Secs, false),
+            "+262143-01-01T00:59:59+01:00"
+        );
+        assert_eq!(
+            min_dt.to_rfc3339_opts(SecondsFormat::Secs, false),
+            "-262144-12-31T23:00:00-01:00"
+        );
+    }
+
+    // Zero-day / zero-month arithmetic during a DST fold must return Some(self).
+    #[derive(Clone, Copy, Debug)]
+    struct FoldTz;
+    impl TimeZone for FoldTz {
+        type Offset = FixedOffset;
+        fn from_offset(_offset: &Self::Offset) -> Self {
+            FoldTz
+        }
+        fn offset_from_local_date(&self, _local: &NaiveDate) -> MappedLocalTime<Self::Offset> {
+            MappedLocalTime::Single(FixedOffset::east_opt(3600).unwrap())
+        }
+        fn offset_from_local_datetime(
+            &self,
+            _local: &NaiveDateTime,
+        ) -> MappedLocalTime<Self::Offset> {
+            MappedLocalTime::Ambiguous(
+                FixedOffset::east_opt(7200).unwrap(),
+                FixedOffset::east_opt(3600).unwrap(),
+            )
+        }
+        fn offset_from_utc_date(&self, _utc: &NaiveDate) -> Self::Offset {
+            FixedOffset::east_opt(3600).unwrap()
+        }
+        fn offset_from_utc_datetime(&self, _utc: &NaiveDateTime) -> Self::Offset {
+            FixedOffset::east_opt(7200).unwrap()
+        }
+    }
+
+    let fold_dt = FoldTz
+        .from_local_datetime(
+            &NaiveDate::from_ymd_opt(2024, 10, 27).unwrap().and_hms_opt(2, 30, 0).unwrap(),
+        )
+        .earliest()
+        .unwrap();
+    assert_eq!(fold_dt.checked_add_days(Days::new(0)), Some(fold_dt));
+    assert_eq!(fold_dt.checked_sub_days(Days::new(0)), Some(fold_dt));
+    assert_eq!(fold_dt.checked_add_months(Months::new(0)), Some(fold_dt));
+    assert_eq!(fold_dt.checked_sub_months(Months::new(0)), Some(fold_dt));
+}

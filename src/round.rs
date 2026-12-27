@@ -180,15 +180,15 @@ impl<Tz: TimeZone> DurationRound for DateTime<Tz> {
     type Err = RoundingError;
 
     fn duration_round(self, duration: TimeDelta) -> Result<Self, Self::Err> {
-        duration_round(self.naive_local(), self, duration)
+        duration_round(self.overflowing_naive_local(), self, duration)
     }
 
     fn duration_trunc(self, duration: TimeDelta) -> Result<Self, Self::Err> {
-        duration_trunc(self.naive_local(), self, duration)
+        duration_trunc(self.overflowing_naive_local(), self, duration)
     }
 
     fn duration_round_up(self, duration: TimeDelta) -> Result<Self, Self::Err> {
-        duration_round_up(self.naive_local(), self, duration)
+        duration_round_up(self.overflowing_naive_local(), self, duration)
     }
 }
 
@@ -1073,5 +1073,19 @@ mod tests {
         // this issue is because abs(i64::MIN) == i64::MAX + 1
         let dt = DateTime::from_timestamp_nanos(i64::MIN + 2);
         assert_eq!(dt.duration_round_up(span).unwrap(), DateTime::UNIX_EPOCH);
+    }
+
+    #[test]
+    fn test_duration_round_at_overflowing_local_bounds_returns_err() {
+        let east = crate::FixedOffset::east_opt(3600).unwrap();
+        let west = crate::FixedOffset::west_opt(3600).unwrap();
+        let max_dt = crate::DateTime::<crate::Utc>::MAX_UTC.with_timezone(&east);
+        let min_dt = crate::DateTime::<crate::Utc>::MIN_UTC.with_timezone(&west);
+        let step = TimeDelta::seconds(1);
+        for dt in [max_dt, min_dt] {
+            assert_eq!(dt.duration_round(step), Err(RoundingError::TimestampExceedsLimit));
+            assert_eq!(dt.duration_trunc(step), Err(RoundingError::TimestampExceedsLimit));
+            assert_eq!(dt.duration_round_up(step), Err(RoundingError::TimestampExceedsLimit));
+        }
     }
 }

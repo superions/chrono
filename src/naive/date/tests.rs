@@ -931,3 +931,36 @@ const MIN_DAYS_FROM_YEAR_0: i32 = MIN_YEAR * 365 + MIN_YEAR / 4 - MIN_YEAR / 100
 
 // only used for testing, but duplicated in naive::datetime
 const MAX_BITS: usize = 44;
+
+#[test]
+fn test_naive_week_eq_and_hash_at_min() {
+    use core::hash::{Hash, Hasher};
+
+    #[derive(Default)]
+    struct DummyHasher(u64);
+    impl Hasher for DummyHasher {
+        fn finish(&self) -> u64 {
+            self.0
+        }
+        fn write(&mut self, bytes: &[u8]) {
+            for &b in bytes {
+                self.0 = self.0.wrapping_mul(31).wrapping_add(u64::from(b));
+            }
+        }
+    }
+
+    let w1 = NaiveDate::MIN.week(Weekday::Mon);
+    let w2 = NaiveDate::MIN.succ_opt().unwrap().week(Weekday::Mon);
+    assert_eq!(w1, w1);
+    assert_eq!(w1 == w2, w1.checked_last_day() == w2.checked_last_day());
+    let mut h1 = DummyHasher::default();
+    let mut h2 = DummyHasher::default();
+    w1.hash(&mut h1);
+    w1.hash(&mut h2);
+    assert_eq!(h1.finish(), h2.finish());
+    if w1 == w2 {
+        let mut h3 = DummyHasher::default();
+        w2.hash(&mut h3);
+        assert_eq!(h1.finish(), h3.finish());
+    }
+}

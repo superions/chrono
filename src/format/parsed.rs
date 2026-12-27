@@ -845,7 +845,9 @@ impl Parsed {
                     59 => {}
                     // `datetime` is known to be off by one second.
                     0 => {
-                        datetime -= TimeDelta::try_seconds(1).unwrap();
+                        datetime = datetime
+                            .checked_sub_signed(TimeDelta::try_seconds(1).unwrap())
+                            .ok_or(OUT_OF_RANGE)?;
                     }
                     // otherwise it is impossible.
                     _ => return Err(IMPOSSIBLE),
@@ -954,13 +956,16 @@ impl Parsed {
             guessed_offset = tz.offset_from_utc_datetime(&dt).fix().local_minus_utc();
         }
 
-        // checks if the given `DateTime` has a consistent `Offset` with given `self.offset`.
+        // checks if the given `DateTime` has a consistent `Offset` with given `self.offset`
+        // and (if present) `self.timestamp`.
         let check_offset = |dt: &DateTime<Tz>| {
+            let dt_offset = dt.offset().fix().local_minus_utc();
             if let Some(offset) = self.offset {
-                dt.offset().fix().local_minus_utc() == offset
-            } else {
-                true
+                if dt_offset != offset {
+                    return false;
+                }
             }
+            self.timestamp.is_none() || dt_offset == guessed_offset
         };
 
         // `guessed_offset` should be correct when `self.timestamp` is given.
@@ -1909,5 +1914,91 @@ mod tests {
 
         parsed.year = Some(2001);
         assert_eq!(NaiveDate::from_ymd_opt(2001, 5, 28).unwrap(), parsed.to_naive_date().unwrap());
+    }
+
+    #[test]
+    fn test_min_datetime_leap_second_does_not_panic() {
+        let mut p = Parsed::new();
+        p.set_timestamp(crate::NaiveDateTime::MIN.and_utc().timestamp()).unwrap();
+        p.set_second(60).unwrap();
+        assert_eq!(p.to_naive_datetime_with_offset(0), Err(OUT_OF_RANGE));
+    }
+
+    #[test]
+    fn test_to_datetime_with_timezone_disambiguates_dst_fold_by_timestamp() {
+        use crate::{FixedOffset, MappedLocalTime, NaiveDate, NaiveDateTime, TimeZone};
+
+        #[derive(Clone, Copy, Debug)]
+        struct FoldTz;
+
+        impl TimeZone for FoldTz {
+            type Offset = FixedOffset;
+            fn from_offset(_offset: &Self::Offset) -> Self {
+                FoldTz
+            }
+            fn offset_from_local_date(&self, _local: &NaiveDate) -> MappedLocalTime<Self::Offset> {
+                MappedLocalTime::Single(FixedOffset::east_opt(3600).unwrap())
+            }
+            fn offset_from_local_datetime(
+                &self,
+                local: &NaiveDateTime,
+            ) -> MappedLocalTime<Self::Offset> {
+                let fold_start =
+                    NaiveDate::from_ymd_opt(2024, 10, 27).unwrap().and_hms_opt(2, 0, 0).unwrap();
+                let fold_end =
+                    NaiveDate::from_ymd_opt(2024, 10, 27).unwrap().and_hms_opt(3, 0, 0).unwrap();
+                let dst = FixedOffset::east_opt(7200).unwrap();
+                let std = FixedOffset::east_opt(3600).unwrap();
+                if *local >= fold_start && *local < fold_end {
+                    MappedLocalTime::Ambiguous(dst, std)
+                } else if *local < fold_start {
+                    MappedLocalTime::Single(dst)
+                } else {
+                    MappedLocalTime::Single(std)
+                }
+            }
+            fn offset_from_utc_date(&self, _utc: &NaiveDate) -> Self::Offset {
+                FixedOffset::east_opt(3600).unwrap()
+            }
+            fn offset_from_utc_datetime(&self, utc: &NaiveDateTime) -> Self::Offset {
+                let transition_utc =
+                    NaiveDate::from_ymd_opt(2024, 10, 27).unwrap().and_hms_opt(1, 0, 0).unwrap();
+                if *utc < transition_utc {
+                    FixedOffset::east_opt(7200).unwrap()
+                } else {
+                    FixedOffset::east_opt(3600).unwrap()
+                }
+            }
+        }
+
+        // 00:30 UTC -> 02:30+02:00 (earlier side of fold); 01:30 UTC -> 02:30+01:00 (later side).
+        let earlier_ts = NaiveDate::from_ymd_opt(2024, 10, 27)
+            .unwrap()
+            .and_hms_opt(0, 30, 0)
+            .unwrap()
+            .and_utc()
+            .timestamp();
+        let later_ts = NaiveDate::from_ymd_opt(2024, 10, 27)
+            .unwrap()
+            .and_hms_opt(1, 30, 0)
+            .unwrap()
+            .and_utc()
+            .timestamp();
+
+        let mut p1 = Parsed::new();
+        p1.set_timestamp(earlier_ts).unwrap();
+        let dt1 = p1.to_datetime_with_timezone(&FoldTz).unwrap();
+        assert_eq!(dt1.offset().local_minus_utc(), 7200);
+        assert_eq!(dt1.timestamp(), earlier_ts);
+
+        let mut p2 = Parsed::new();
+        p2.set_timestamp(later_ts).unwrap();
+        let dt2 = p2.to_datetime_with_timezone(&FoldTz).unwrap();
+        assert_eq!(dt2.offset().local_minus_utc(), 3600);
+        assert_eq!(dt2.timestamp(), later_ts);
+
+        // Conflicting explicit offset with timestamp must still return IMPOSSIBLE.
+        p1.set_offset(3600).unwrap();
+        assert_eq!(p1.to_datetime_with_timezone(&FoldTz), Err(IMPOSSIBLE));
     }
 }

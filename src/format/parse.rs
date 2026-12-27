@@ -1785,12 +1785,12 @@ mod tests {
         assert!(DateTime::parse_from_rfc3339("2016-12-31T23:59:60Z").is_ok());
 
         // #1842: %:::z round-trips hour-only offsets.
-        let dt = FixedOffset::west_opt(9 * 3600)
-            .unwrap()
-            .with_ymd_and_hms(2013, 8, 9, 23, 54, 35)
-            .unwrap();
         #[cfg(feature = "alloc")]
         {
+            let dt = FixedOffset::west_opt(9 * 3600)
+                .unwrap()
+                .with_ymd_and_hms(2013, 8, 9, 23, 54, 35)
+                .unwrap();
             let formatted = dt.format("%Y-%m-%d %H:%M:%S %:::z").to_string();
             assert_eq!(formatted, "2013-08-09 23:54:35 -09");
             assert_eq!(DateTime::parse_from_str(&formatted, "%Y-%m-%d %H:%M:%S %:::z"), Ok(dt));

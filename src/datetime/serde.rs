@@ -40,7 +40,7 @@ impl<Tz: TimeZone> ser::Serialize for DateTime<Tz> {
 
         impl<Tz: TimeZone> fmt::Display for FormatIso8601<'_, Tz> {
             fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
-                let naive = self.inner.naive_local();
+                let naive = self.inner.overflowing_naive_local();
                 let offset = self.inner.offset.fix();
                 write_rfc3339(f, naive, offset, SecondsFormat::AutoSi, true)
             }
@@ -250,8 +250,8 @@ pub mod ts_nanoseconds {
         where
             E: de::Error,
         {
-            DateTime::from_timestamp((value / 1_000_000_000) as i64, (value % 1_000_000_000) as u32)
-                .ok_or_else(|| invalid_ts(value))
+            let value = i64::try_from(value).map_err(|_| invalid_ts(value))?;
+            Ok(DateTime::from_timestamp_nanos(value))
         }
     }
 }
@@ -1347,5 +1347,31 @@ mod tests {
         let decoded: DateTime<FixedOffset> = serde_json::from_str(&encoded).unwrap();
         assert_eq!(dt, decoded);
         assert_eq!(dt.offset().fix(), *decoded.offset());
+    }
+
+    #[test]
+    fn test_serialize_boundary_overflowing_local() {
+        let east = FixedOffset::east_opt(3600).unwrap();
+        let west = FixedOffset::west_opt(3600).unwrap();
+        let max_dt = DateTime::<Utc>::MAX_UTC.with_timezone(&east);
+        let min_dt = DateTime::<Utc>::MIN_UTC.with_timezone(&west);
+        assert!(serde_json::to_string(&max_dt).is_ok());
+        assert!(serde_json::to_string(&min_dt).is_ok());
+    }
+
+    #[test]
+    fn test_ts_nanoseconds_rejects_above_i64_max() {
+        use serde_derive::{Deserialize, Serialize};
+        #[derive(Debug, Deserialize, Serialize)]
+        struct S {
+            #[serde(with = "crate::serde::ts_nanoseconds")]
+            time: DateTime<Utc>,
+        }
+        let max_ok = format!(r#"{{"time":{}}}"#, i64::MAX);
+        let parsed: S = serde_json::from_str(&max_ok).unwrap();
+        assert_eq!(serde_json::to_string(&parsed).unwrap(), max_ok);
+
+        let too_large = format!(r#"{{"time":{}}}"#, i64::MAX as u64 + 1);
+        assert!(serde_json::from_str::<S>(&too_large).is_err());
     }
 }

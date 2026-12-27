@@ -1222,10 +1222,12 @@ impl Add<Duration> for NaiveTime {
 
     #[inline]
     fn add(self, rhs: Duration) -> NaiveTime {
-        // We don't care about values beyond `24 * 60 * 60`, so we can take a modulus and avoid
-        // overflow during the conversion to `TimeDelta`.
-        // But we limit to double that just in case `self` is a leap-second.
-        let secs = rhs.as_secs() % (2 * 24 * 60 * 60);
+        // Reduce modulo one day to avoid overflow during conversion to `TimeDelta`, while
+        // preserving non-zero whole-day durations as 86_400s so leap seconds still escape.
+        let mut secs = rhs.as_secs() % 86_400;
+        if secs == 0 && rhs.as_secs() != 0 {
+            secs = 86_400;
+        }
         let d = TimeDelta::new(secs as i64, rhs.subsec_nanos()).unwrap();
         self.overflowing_add_signed(d).0
     }
@@ -1344,10 +1346,12 @@ impl Sub<Duration> for NaiveTime {
 
     #[inline]
     fn sub(self, rhs: Duration) -> NaiveTime {
-        // We don't care about values beyond `24 * 60 * 60`, so we can take a modulus and avoid
-        // overflow during the conversion to `TimeDelta`.
-        // But we limit to double that just in case `self` is a leap-second.
-        let secs = rhs.as_secs() % (2 * 24 * 60 * 60);
+        // Reduce modulo one day to avoid overflow during conversion to `TimeDelta`, while
+        // preserving non-zero whole-day durations as 86_400s so leap seconds still escape.
+        let mut secs = rhs.as_secs() % 86_400;
+        if secs == 0 && rhs.as_secs() != 0 {
+            secs = 86_400;
+        }
         let d = TimeDelta::new(secs as i64, rhs.subsec_nanos()).unwrap();
         self.overflowing_sub_signed(d).0
     }
