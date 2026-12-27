@@ -114,3 +114,15 @@ const DAY_IN_MONTHS_NORMAL_YEAR: [i64; 12] = [31, 28, 31, 30, 31, 30, 31, 31, 30
 /// Cumulated month days in a normal year
 const CUMUL_DAY_IN_MONTHS_NORMAL_YEAR: [i64; 12] =
     [0, 31, 59, 90, 120, 151, 181, 212, 243, 273, 304, 334];
+
+/// Fuzz the POSIX TZ / RFC 8536 transition rule parser and lookups.
+#[cfg(feature = "__internal_bench")]
+pub(crate) fn fuzz_posix_tz(data: &[u8]) {
+    for use_ext in [false, true] {
+        if let Ok(rule) = rule::TransitionRule::from_tz_string(data, use_ext) {
+            for ts in [i64::MIN, -2_000_000_000, 0, 1_700_000_000, i64::MAX] {
+                let _ = rule.find_local_time_type(ts);
+            }
+        }
+    }
+}

@@ -118,6 +118,8 @@ fn test_datetime_from_str() {
     let valid = [
         "2001-02-03T04:05:06",
         "2012-12-12T12:12:12",
+        "2012-12-12 12:12:12",
+        "2015-02-18 23:16:09.153",
         "2015-02-18T23:16:09.153",
         "2015-2-18T23:16:09.153",
         "-77-02-18T23:16:09",
@@ -166,7 +168,8 @@ fn test_datetime_from_str() {
         "2012-12-12T12:12:12 GMT",       // unexpected timezone / trailing literal
         "2012-123-12T12:12:12",          // invalid month
         "2012-12-12t12:12:12",           // bad divider 't'
-        "2012-12-12 12:12:12",           // missing divider 'T'
+        "2012-12-12  12:12:12",          // double space divider
+        "2012-12-12\t12:12:12",          // tab divider
         "2012-12-12T12:12:12Z",          // trailing char 'Z'
         "+ 82701-123-12T12:12:12",       // strange year, invalid month
         "+802701-123-12T12:12:12",       // out-of-bound year, invalid month

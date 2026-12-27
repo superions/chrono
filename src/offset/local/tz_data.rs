@@ -48,8 +48,8 @@ fn open_android_tz_data_file() -> Result<File> {
 }
 
 /// Get timezone data from the `tzdata` file reader
-#[cfg(any(test, target_env = "ohos", target_os = "android"))]
-fn find_tz_data<const ENTRY_LEN: usize>(
+#[cfg(any(test, target_env = "ohos", target_os = "android", feature = "__internal_bench"))]
+pub(crate) fn find_tz_data<const ENTRY_LEN: usize>(
     mut reader: impl Read + Seek,
     tz_name: &[u8],
 ) -> Result<Option<Vec<u8>>> {
@@ -192,12 +192,12 @@ struct TzDataIndex {
 }
 
 /// Ohos tzdata index entry size: `name + offset + length`
-#[cfg(any(test, target_env = "ohos"))]
-const OHOS_ENTRY_LEN: usize = TZ_NAME_LEN + 2 * size_of::<u32>();
+#[cfg(any(test, target_env = "ohos", feature = "__internal_bench"))]
+pub(crate) const OHOS_ENTRY_LEN: usize = TZ_NAME_LEN + 2 * size_of::<u32>();
 /// Android tzdata index entry size: `name + offset + length + raw_utc_offset(legacy)`:
 /// [reference](https://android.googlesource.com/platform/prebuilts/fullsdk/sources/+/refs/heads/androidx-appcompat-release/android-34/com/android/i18n/timezone/ZoneInfoDb.java#271)
-#[cfg(any(test, target_os = "android"))]
-const ANDROID_ENTRY_LEN: usize = TZ_NAME_LEN + 3 * size_of::<u32>();
+#[cfg(any(test, target_os = "android", feature = "__internal_bench"))]
+pub(crate) const ANDROID_ENTRY_LEN: usize = TZ_NAME_LEN + 3 * size_of::<u32>();
 /// The database reserves 40 bytes for each id.
 const TZ_NAME_LEN: usize = 40;
 /// Size of the version string in the header of `tzdata` file.

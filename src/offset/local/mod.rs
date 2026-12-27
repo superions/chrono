@@ -31,8 +31,11 @@ mod inner;
 #[allow(unreachable_pub)]
 mod win_bindings;
 
-#[cfg(all(any(target_os = "android", target_env = "ohos", test), feature = "clock"))]
-mod tz_data;
+#[cfg(all(
+    any(target_os = "android", target_env = "ohos", test, feature = "__internal_bench"),
+    feature = "clock"
+))]
+pub(crate) mod tz_data;
 
 #[cfg(all(
     not(unix),
@@ -113,10 +116,10 @@ mod inner {
 }
 
 #[cfg(unix)]
-mod tz_info;
+pub(crate) mod tz_info;
 
 /// Maximum size in bytes read from a TZif file or a single `tzdata` index/entry region (1 MiB).
-#[cfg(any(unix, test))]
+#[cfg(any(unix, test, feature = "__internal_bench"))]
 pub(super) const MAX_TZIF_BYTES: usize = 1024 * 1024;
 
 #[cfg(unix)]

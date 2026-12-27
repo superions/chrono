@@ -87,3 +87,14 @@ fn convert_all_parts_with_milliseconds() {
     assert_eq!(js_date.get_utc_seconds(), 55);
     assert_eq!(js_date.get_utc_milliseconds(), 974);
 }
+
+#[wasm_bindgen_test]
+fn from_js_date_checked() {
+    let valid = js_sys::Date::new(&wasm_bindgen::JsValue::from_f64(1_700_000_000_000.0));
+    assert_eq!(
+        DateTime::<Utc>::from_js_date(&valid),
+        DateTime::from_timestamp_millis(1_700_000_000_000)
+    );
+    let invalid = js_sys::Date::new(&wasm_bindgen::JsValue::from_f64(f64::NAN));
+    assert_eq!(DateTime::<Utc>::from_js_date(&invalid), None);
+}

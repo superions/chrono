@@ -338,6 +338,15 @@ pub trait Timelike: Sized {
     fn num_seconds_from_midnight(&self) -> u32 {
         self.hour() * 3600 + self.minute() * 60 + self.second()
     }
+
+    /// Internal checked addition of a sub-second delta used by
+    /// [`SubsecRound::try_round_subsecs`](crate::SubsecRound::try_round_subsecs).
+    #[doc(hidden)]
+    #[inline]
+    fn __checked_add_subsec_delta(&self, delta: crate::TimeDelta) -> Option<Option<Self>> {
+        let _ = delta;
+        None
+    }
 }
 
 #[cfg(test)]

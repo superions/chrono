@@ -2007,3 +2007,15 @@ fn test_chrono_04_boundary_and_dst_zero_ops() {
     assert_eq!(fold_dt.checked_add_months(Months::new(0)), Some(fold_dt));
     assert_eq!(fold_dt.checked_sub_months(Months::new(0)), Some(fold_dt));
 }
+
+#[test]
+#[cfg(feature = "alloc")]
+fn test_try_to_rfc2822() {
+    let dt = Utc.with_ymd_and_hms(2024, 7, 1, 10, 52, 37).unwrap();
+    assert_eq!(dt.try_to_rfc2822(), Ok("Mon, 1 Jul 2024 10:52:37 +0000".into()));
+    let neg = NaiveDate::from_ymd_opt(-1, 1, 1).unwrap().and_hms_opt(0, 0, 0).unwrap().and_utc();
+    assert!(neg.try_to_rfc2822().is_err());
+    let huge =
+        NaiveDate::from_ymd_opt(10_000, 1, 1).unwrap().and_hms_opt(0, 0, 0).unwrap().and_utc();
+    assert!(huge.try_to_rfc2822().is_err());
+}

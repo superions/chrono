@@ -1124,6 +1124,11 @@ impl Timelike for NaiveTime {
     fn num_seconds_from_midnight(&self) -> u32 {
         self.secs // do not repeat the calculation!
     }
+
+    #[inline]
+    fn __checked_add_subsec_delta(&self, delta: TimeDelta) -> Option<Option<Self>> {
+        Some(Some(self.overflowing_add_signed(delta).0))
+    }
 }
 
 /// Add `TimeDelta` to `NaiveTime`.

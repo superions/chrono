@@ -47,6 +47,26 @@ pub trait SubsecRound {
     /// assert_eq!(dt.trunc_subsecs(1).nanosecond(), 100_000_000);
     /// ```
     fn trunc_subsecs(self, digits: u16) -> Self;
+
+    /// Return a copy rounded to the specified number of subsecond digits, or `None` if rounding
+    /// up would overflow the representable range (for example at [`NaiveDateTime::MAX`] or
+    /// [`DateTime::MAX_UTC`]).
+    ///
+    /// # Example
+    /// ``` rust
+    /// # use chrono::{DateTime, NaiveDateTime, SubsecRound, Utc};
+    /// let dt = NaiveDateTime::MAX;
+    /// assert_eq!(dt.try_round_subsecs(0), None);
+    /// assert_eq!(dt.try_round_subsecs(9), Some(dt));
+    /// assert_eq!(DateTime::<Utc>::MAX_UTC.try_round_subsecs(0), None);
+    /// ```
+    #[must_use]
+    fn try_round_subsecs(&self, digits: u16) -> Option<Self>
+    where
+        Self: Sized + Clone,
+    {
+        Some(self.clone().round_subsecs(digits))
+    }
 }
 
 impl<T> SubsecRound for T
@@ -65,6 +85,32 @@ where
             }
         } else {
             self // unchanged
+        }
+    }
+
+    fn try_round_subsecs(&self, digits: u16) -> Option<T>
+    where
+        Self: Sized + Clone,
+    {
+        let span = span_for_digits(digits);
+        let delta_down = self.nanosecond() % span;
+        if delta_down > 0 {
+            let delta_up = span - delta_down;
+            if delta_up <= delta_down {
+                let delta = TimeDelta::nanoseconds(delta_up.into());
+                match self.__checked_add_subsec_delta(delta) {
+                    Some(res) => res,
+                    None => Some(self.clone() + delta),
+                }
+            } else {
+                let delta = TimeDelta::nanoseconds(delta_down.into());
+                match self.__checked_add_subsec_delta(-delta) {
+                    Some(res) => res,
+                    None => Some(self.clone() - delta),
+                }
+            }
+        } else {
+            Some(self.clone())
         }
     }
 
@@ -1087,5 +1133,31 @@ mod tests {
             assert_eq!(dt.duration_trunc(step), Err(RoundingError::TimestampExceedsLimit));
             assert_eq!(dt.duration_round_up(step), Err(RoundingError::TimestampExceedsLimit));
         }
+    }
+
+    #[test]
+    fn test_try_round_subsecs_at_bounds() {
+        let max_ndt = crate::NaiveDateTime::MAX;
+        assert_eq!(max_ndt.try_round_subsecs(0), None);
+        assert_eq!(max_ndt.try_round_subsecs(3), None);
+        assert_eq!(max_ndt.try_round_subsecs(9), Some(max_ndt));
+
+        let max_utc = DateTime::<Utc>::MAX_UTC;
+        assert_eq!(max_utc.try_round_subsecs(0), None);
+        assert_eq!(max_utc.try_round_subsecs(9), Some(max_utc));
+
+        let east = FixedOffset::east_opt(5 * 3600).unwrap();
+        let max_east = max_utc.with_timezone(&east);
+        assert_eq!(max_east.try_round_subsecs(0), None);
+        assert_eq!(max_east.try_round_subsecs(9), Some(max_east));
+
+        let round_down_at_max = max_ndt.with_nanosecond(400_000_000).unwrap();
+        assert_eq!(
+            round_down_at_max.try_round_subsecs(0),
+            Some(max_ndt.with_nanosecond(0).unwrap())
+        );
+
+        let max_time = crate::NaiveTime::from_hms_nano_opt(23, 59, 59, 900_000_000).unwrap();
+        assert_eq!(max_time.try_round_subsecs(0), Some(crate::NaiveTime::MIN));
     }
 }

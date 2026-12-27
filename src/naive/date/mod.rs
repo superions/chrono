@@ -2237,6 +2237,16 @@ impl Iterator for NaiveDateDaysIterator {
         Some(current)
     }
 
+    fn nth(&mut self, n: usize) -> Option<Self::Item> {
+        if (n as u64) >= self.remaining_days() {
+            self.value = self.end;
+            return None;
+        }
+        let current = self.value.checked_add_days(Days::new(n as u64))?;
+        self.value = current.succ_opt()?;
+        Some(current)
+    }
+
     fn size_hint(&self) -> (usize, Option<usize>) {
         let exact_size = self.remaining_days();
         match usize::try_from(exact_size) {
@@ -2301,6 +2311,16 @@ impl Iterator for NaiveDateWeeksIterator {
         }
         let current = self.value;
         // Can't overflow because `current + 7 days <= end <= NaiveDate::MAX`.
+        self.value = current.checked_add_days(Days::new(7))?;
+        Some(current)
+    }
+
+    fn nth(&mut self, n: usize) -> Option<Self::Item> {
+        if (n as u64) >= self.remaining_weeks() {
+            self.value = self.end;
+            return None;
+        }
+        let current = self.value.checked_add_days(Days::new(n as u64 * 7))?;
         self.value = current.checked_add_days(Days::new(7))?;
         Some(current)
     }

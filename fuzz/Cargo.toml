@@ -1,19 +1,22 @@
-
 [package]
 name = "chrono-fuzz"
 version = "0.0.0"
 authors = ["David Korczynski <david@adalogics.com>"]
 publish = false
-edition = "2018"
+edition = "2024"
 
 [package.metadata]
 cargo-fuzz = true
 
 [dependencies]
 libfuzzer-sys = "0.4"
+postcard = { version = "1", default-features = false, features = ["alloc"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
 
 [dependencies.chrono]
 path = ".."
+features = ["arbitrary", "clock", "serde", "unstable-locales", "__internal_bench"]
 
 # Prevent this from interfering with workspaces
 [workspace]
@@ -26,3 +29,31 @@ path = "fuzz_targets/fuzz_reader.rs"
 [[bin]]
 name = "fuzz_format"
 path = "fuzz_targets/fuzz_format.rs"
+
+[[bin]]
+name = "fuzz_tzif"
+path = "fuzz_targets/fuzz_tzif.rs"
+
+[[bin]]
+name = "fuzz_posix_tz"
+path = "fuzz_targets/fuzz_posix_tz.rs"
+
+[[bin]]
+name = "fuzz_tz_data"
+path = "fuzz_targets/fuzz_tz_data.rs"
+
+[[bin]]
+name = "fuzz_strftime"
+path = "fuzz_targets/fuzz_strftime.rs"
+
+[[bin]]
+name = "fuzz_fixed_offset"
+path = "fuzz_targets/fuzz_fixed_offset.rs"
+
+[[bin]]
+name = "fuzz_serde_ts"
+path = "fuzz_targets/fuzz_serde_ts.rs"
+
+[[bin]]
+name = "fuzz_duration_round"
+path = "fuzz_targets/fuzz_duration_round.rs"

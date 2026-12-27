@@ -1552,6 +1552,11 @@ impl Timelike for NaiveDateTime {
     fn with_nanosecond(&self, nano: u32) -> Option<NaiveDateTime> {
         self.time.with_nanosecond(nano).map(|t| NaiveDateTime { time: t, ..*self })
     }
+
+    #[inline]
+    fn __checked_add_subsec_delta(&self, delta: TimeDelta) -> Option<Option<Self>> {
+        Some(self.checked_add_signed(delta))
+    }
 }
 
 /// Add `TimeDelta` to `NaiveDateTime`.
@@ -2095,26 +2100,11 @@ impl fmt::Display for NaiveDateTime {
     }
 }
 
-/// Parsing a `str` into a `NaiveDateTime` uses the same format,
-/// [`%Y-%m-%dT%H:%M:%S%.f`](crate::format::strftime), as in `Debug`.
-///
-/// # Example
-///
-/// ```
-/// use chrono::{NaiveDateTime, NaiveDate};
-///
-/// let dt = NaiveDate::from_ymd_opt(2015, 9, 18).unwrap().and_hms_opt(23, 56, 4).unwrap();
-/// assert_eq!("2015-09-18T23:56:04".parse::<NaiveDateTime>(), Ok(dt));
-///
-/// let dt = NaiveDate::from_ymd_opt(12345, 6, 7).unwrap().and_hms_milli_opt(7, 59, 59, 1_500).unwrap(); // leap second
-/// assert_eq!("+12345-6-7T7:59:60.5".parse::<NaiveDateTime>(), Ok(dt));
-///
-/// assert!("foo".parse::<NaiveDateTime>().is_err());
-/// ```
-impl str::FromStr for NaiveDateTime {
-    type Err = ParseError;
-
-    fn from_str(s: &str) -> ParseResult<NaiveDateTime> {
+impl NaiveDateTime {
+    /// Strict ISO 8601 parser requiring `'T'` between date and time, used by `serde`
+    /// deserialization to preserve the wire format contract.
+    #[cfg(feature = "serde")]
+    pub(crate) fn parse_iso8601_t(s: &str) -> ParseResult<NaiveDateTime> {
         const ITEMS: &[Item<'static>] = &[
             Item::Numeric(Numeric::Year, Pad::Zero),
             Item::Space(""),
@@ -2124,7 +2114,7 @@ impl str::FromStr for NaiveDateTime {
             Item::Literal("-"),
             Item::Numeric(Numeric::Day, Pad::Zero),
             Item::Space(""),
-            Item::Literal("T"), // XXX shouldn't this be case-insensitive?
+            Item::Literal("T"),
             Item::Numeric(Numeric::Hour, Pad::Zero),
             Item::Space(""),
             Item::Literal(":"),
@@ -2138,6 +2128,68 @@ impl str::FromStr for NaiveDateTime {
 
         let mut parsed = Parsed::new();
         parse(&mut parsed, s, ITEMS.iter())?;
+        parsed.to_naive_datetime_with_offset(0)
+    }
+}
+
+/// Parsing a `str` into a `NaiveDateTime` accepts either the `Debug` format
+/// [`%Y-%m-%dT%H:%M:%S%.f`](crate::format::strftime) or a single ASCII space separator
+/// (matching `Display`).
+///
+/// # Example
+///
+/// ```
+/// use chrono::{NaiveDateTime, NaiveDate};
+///
+/// let dt = NaiveDate::from_ymd_opt(2015, 9, 18).unwrap().and_hms_opt(23, 56, 4).unwrap();
+/// assert_eq!("2015-09-18T23:56:04".parse::<NaiveDateTime>(), Ok(dt));
+/// assert_eq!("2015-09-18 23:56:04".parse::<NaiveDateTime>(), Ok(dt));
+///
+/// let dt = NaiveDate::from_ymd_opt(12345, 6, 7).unwrap().and_hms_milli_opt(7, 59, 59, 1_500).unwrap(); // leap second
+/// assert_eq!("+12345-6-7T7:59:60.5".parse::<NaiveDateTime>(), Ok(dt));
+///
+/// assert!("foo".parse::<NaiveDateTime>().is_err());
+/// ```
+impl str::FromStr for NaiveDateTime {
+    type Err = ParseError;
+
+    fn from_str(s: &str) -> ParseResult<NaiveDateTime> {
+        const DATE_ITEMS: &[Item<'static>] = &[
+            Item::Numeric(Numeric::Year, Pad::Zero),
+            Item::Space(""),
+            Item::Literal("-"),
+            Item::Numeric(Numeric::Month, Pad::Zero),
+            Item::Space(""),
+            Item::Literal("-"),
+            Item::Numeric(Numeric::Day, Pad::Zero),
+        ];
+        const TIME_ITEMS: &[Item<'static>] = &[
+            Item::Numeric(Numeric::Hour, Pad::Zero),
+            Item::Space(""),
+            Item::Literal(":"),
+            Item::Numeric(Numeric::Minute, Pad::Zero),
+            Item::Space(""),
+            Item::Literal(":"),
+            Item::Numeric(Numeric::Second, Pad::Zero),
+            Item::Fixed(Fixed::Nanosecond),
+            Item::Space(""),
+        ];
+
+        let mut parsed = Parsed::new();
+        let rest = parse_and_remainder(&mut parsed, s, DATE_ITEMS.iter())?;
+        let after_sep = if let Some(after_t) = rest.trim_start().strip_prefix('T') {
+            after_t
+        } else if let Some(after_space) = rest.strip_prefix(' ') {
+            if after_space.starts_with(|c: char| c.is_whitespace()) {
+                return Err(crate::format::INVALID);
+            }
+            after_space
+        } else if rest.is_empty() {
+            return Err(crate::format::TOO_SHORT);
+        } else {
+            return Err(crate::format::INVALID);
+        };
+        parse(&mut parsed, after_sep, TIME_ITEMS.iter())?;
         parsed.to_naive_datetime_with_offset(0)
     }
 }

@@ -123,6 +123,25 @@ impl<'a, I: Iterator<Item = B> + Clone, B: Borrow<Item<'a>>> DelayedFormat<I> {
         Ok(())
     }
 
+    /// Formats `DelayedFormat` into a newly allocated [`String`], returning an error
+    /// instead of panicking if formatting fails (for example on an invalid format item
+    /// or a year that cannot be represented by the requested specifier).
+    ///
+    /// # Example
+    /// ```
+    /// use chrono::DateTime;
+    ///
+    /// let dt = DateTime::from_timestamp(1_643_723_400, 0).unwrap();
+    /// assert_eq!(dt.format("%Y-%m-%d").try_to_string().unwrap(), "2022-02-01");
+    /// assert!(dt.format("%#z").try_to_string().is_err());
+    /// ```
+    #[cfg(feature = "alloc")]
+    pub fn try_to_string(&self) -> Result<String, fmt::Error> {
+        let mut result = String::with_capacity(40);
+        self.write_to(&mut result)?;
+        Ok(result)
+    }
+
     #[cfg(feature = "alloc")]
     fn format_numeric(
         &self,
@@ -348,8 +367,7 @@ impl<'a, I: Iterator<Item = B> + Clone, B: Borrow<Item<'a>>> Display for Delayed
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
         // Reserve enough for a full timestamp with nanoseconds and offset.
         // Format once before padding so invalid items cannot leak a partial record.
-        let mut result = String::with_capacity(40);
-        self.write_to(&mut result)?;
+        let result = self.try_to_string()?;
         f.pad(&result)
     }
 }
@@ -1014,5 +1032,16 @@ mod tests {
         let rfc = dt.to_rfc3339();
         assert_eq!(rfc, "2020-01-01T00:00:00+23:59");
         assert!(crate::DateTime::parse_from_rfc3339(&rfc).is_ok());
+    }
+
+    #[test]
+    fn test_delayed_try_to_string() {
+        let dt = Utc.with_ymd_and_hms(2024, 2, 29, 12, 34, 56).unwrap();
+        assert_eq!(
+            dt.format("%Y-%m-%d %H:%M:%S").try_to_string(),
+            Ok("2024-02-29 12:34:56".into())
+        );
+        assert!(dt.format("%#z").try_to_string().is_err());
+        assert!(dt.format("%-F").try_to_string().is_err());
     }
 }

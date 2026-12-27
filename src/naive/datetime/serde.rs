@@ -38,7 +38,7 @@ impl de::Visitor<'_> for NaiveDateTimeVisitor {
     where
         E: de::Error,
     {
-        value.parse().map_err(E::custom)
+        NaiveDateTime::parse_iso8601_t(value).map_err(E::custom)
     }
 }
 

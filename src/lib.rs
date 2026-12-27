@@ -581,6 +581,55 @@ pub use traits::{Datelike, Timelike};
 #[doc(hidden)]
 pub use naive::__BenchYearFlags;
 
+/// Internal fuzzing harnesses for crate-private binary and text parsers.
+#[cfg(all(feature = "__internal_bench", feature = "clock"))]
+#[doc(hidden)]
+pub mod __fuzz {
+    /// Fuzz the TZif binary parser and UTC/local time lookups.
+    pub fn fuzz_tzif(data: &[u8]) {
+        #[cfg(unix)]
+        {
+            use crate::{NaiveDate, NaiveDateTime};
+            if let Ok(tz) = crate::offset::local::tz_info::TimeZone::from_tz_data(data) {
+                for ts in [i64::MIN, -2_000_000_000, 0, 1_700_000_000, i64::MAX] {
+                    let _ = tz.find_local_time_type(ts);
+                }
+                let samples = [
+                    NaiveDateTime::MIN,
+                    NaiveDate::from_ymd_opt(1970, 1, 1).unwrap().and_hms_opt(0, 0, 0).unwrap(),
+                    NaiveDate::from_ymd_opt(2024, 3, 31).unwrap().and_hms_opt(2, 30, 0).unwrap(),
+                    NaiveDate::from_ymd_opt(2024, 10, 27).unwrap().and_hms_opt(2, 30, 0).unwrap(),
+                    NaiveDateTime::MAX,
+                ];
+                for dt in samples {
+                    let _ = tz.find_local_time_type_from_local(dt);
+                }
+            }
+        }
+        #[cfg(not(unix))]
+        let _ = data;
+    }
+
+    /// Fuzz the POSIX TZ / RFC 8536 transition rule parser and lookups.
+    pub fn fuzz_posix_tz(data: &[u8]) {
+        #[cfg(unix)]
+        crate::offset::local::tz_info::fuzz_posix_tz(data);
+        #[cfg(not(unix))]
+        let _ = data;
+    }
+
+    /// Fuzz the Android/OpenHarmony `tzdata` archive parser.
+    pub fn fuzz_tz_data(data: &[u8], zone: &[u8]) {
+        use std::io::Cursor;
+        let _ = crate::offset::local::tz_data::find_tz_data::<
+            { crate::offset::local::tz_data::OHOS_ENTRY_LEN },
+        >(Cursor::new(data), zone);
+        let _ = crate::offset::local::tz_data::find_tz_data::<
+            { crate::offset::local::tz_data::ANDROID_ENTRY_LEN },
+        >(Cursor::new(data), zone);
+    }
+}
+
 /// Serialization/Deserialization with serde
 ///
 /// The [`DateTime`] type has default implementations for (de)serializing to/from the [RFC 3339]

@@ -598,18 +598,42 @@ impl<Tz: TimeZone> DateTime<Tz> {
 
     /// Returns an RFC 2822 date and time string such as `Tue, 1 Jul 2003 10:52:37 +0200`.
     ///
+    /// # Errors
+    ///
+    /// Returns `Err(fmt::Error)` if the date cannot be represented in RFC 2822 format: the year
+    /// may not be negative and cannot have more than 4 digits.
+    ///
+    /// # Example
+    ///
+    /// ```
+    /// use chrono::{NaiveDate, TimeZone, Utc};
+    ///
+    /// let dt = Utc.with_ymd_and_hms(2003, 7, 1, 10, 52, 37).unwrap();
+    /// assert_eq!(dt.try_to_rfc2822().unwrap(), "Tue, 1 Jul 2003 10:52:37 +0000");
+    ///
+    /// let ancient =
+    ///     NaiveDate::from_ymd_opt(-1, 1, 1).unwrap().and_hms_opt(0, 0, 0).unwrap().and_utc();
+    /// assert!(ancient.try_to_rfc2822().is_err());
+    /// ```
+    #[cfg(feature = "alloc")]
+    pub fn try_to_rfc2822(&self) -> Result<String, fmt::Error> {
+        let mut result = String::with_capacity(32);
+        write_rfc2822(&mut result, self.overflowing_naive_local(), self.offset.fix())?;
+        Ok(result)
+    }
+
+    /// Returns an RFC 2822 date and time string such as `Tue, 1 Jul 2003 10:52:37 +0200`.
+    ///
     /// # Panics
     ///
     /// Panics if the date can not be represented in this format: the year may not be negative and
-    /// can not have more than 4 digits.
+    /// can not have more than 4 digits. Use [`DateTime::try_to_rfc2822`] to handle out-of-range
+    /// years without panicking.
     #[cfg(feature = "alloc")]
     #[must_use]
     #[track_caller]
     pub fn to_rfc2822(&self) -> String {
-        let mut result = String::with_capacity(32);
-        write_rfc2822(&mut result, self.overflowing_naive_local(), self.offset.fix())
-            .expect("date cannot be represented by RFC 2822");
-        result
+        self.try_to_rfc2822().expect("date cannot be represented by RFC 2822")
     }
 
     /// Returns an RFC 3339 and ISO 8601 date and time string such as `1996-12-19T16:39:57-08:00`.
@@ -1448,6 +1472,11 @@ impl<Tz: TimeZone> Timelike for DateTime<Tz> {
     fn with_nanosecond(&self, nano: u32) -> Option<DateTime<Tz>> {
         map_local(self, |datetime| datetime.with_nanosecond(nano))
     }
+
+    #[inline]
+    fn __checked_add_subsec_delta(&self, delta: TimeDelta) -> Option<Option<Self>> {
+        Some(self.clone().checked_add_signed(delta))
+    }
 }
 
 // We don't store a field with the `Tz` type, so it doesn't need to influence whether `DateTime` can
@@ -1954,6 +1983,31 @@ impl<Tz: TimeZone> From<DateTime<Tz>> for SystemTime {
     /// Panics outside the platform clock range. Use [`DateTime::to_system_time`] to check the range.
     fn from(dt: DateTime<Tz>) -> SystemTime {
         dt.to_system_time().expect("datetime outside the platform clock range")
+    }
+}
+
+#[cfg(all(
+    target_family = "wasm",
+    feature = "wasmbind",
+    not(any(target_os = "emscripten", target_os = "wasi", target_os = "linux"))
+))]
+impl DateTime<Utc> {
+    /// Converts a JavaScript [`js_sys::Date`] to `DateTime<Utc>`, returning `None` if the
+    /// JavaScript `Date` is invalid (`NaN`, `±Infinity`) or outside Chrono's representable range.
+    ///
+    /// Unlike `DateTime::<Utc>::from(date)`, this does not map invalid `NaN` dates to the Unix
+    /// epoch or panic on out-of-range timestamps.
+    #[must_use]
+    pub fn from_js_date(date: &js_sys::Date) -> Option<Self> {
+        let millis = date.get_time();
+        if !millis.is_finite() {
+            return None;
+        }
+        let truncated = millis.trunc();
+        if truncated < i64::MIN as f64 || truncated >= -(i64::MIN as f64) {
+            return None;
+        }
+        Self::from_timestamp_millis(truncated as i64)
     }
 }
 

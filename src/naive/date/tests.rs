@@ -964,3 +964,24 @@ fn test_naive_week_eq_and_hash_at_min() {
         assert_eq!(h1.finish(), h3.finish());
     }
 }
+
+#[test]
+#[allow(clippy::iter_nth_zero)]
+fn test_iter_days_and_weeks_o1_nth() {
+    let start = NaiveDate::from_ymd_opt(2020, 1, 1).unwrap();
+    let mut days = start.iter_days();
+    assert_eq!(days.nth(0), Some(start));
+    assert_eq!(days.nth(365), Some(NaiveDate::from_ymd_opt(2021, 1, 1).unwrap()));
+    assert_eq!(days.nth(usize::MAX), None);
+    assert_eq!(days.next(), None);
+
+    let mut near_max = NaiveDate::MAX.pred_opt().unwrap().iter_days();
+    assert_eq!(near_max.nth(0), Some(NaiveDate::MAX.pred_opt().unwrap()));
+    assert_eq!(near_max.nth(0), None);
+
+    let mut weeks = start.iter_weeks();
+    assert_eq!(weeks.nth(0), Some(start));
+    assert_eq!(weeks.nth(52), Some(start.checked_add_days(Days::new(53 * 7)).unwrap()));
+    assert_eq!(weeks.nth(usize::MAX), None);
+    assert_eq!(weeks.next(), None);
+}
