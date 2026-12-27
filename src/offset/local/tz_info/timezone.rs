@@ -565,8 +565,7 @@ impl TimeZoneName {
 
 impl AsRef<str> for TimeZoneName {
     fn as_ref(&self) -> &str {
-        // SAFETY: ASCII is valid UTF-8
-        unsafe { str::from_utf8_unchecked(self.as_bytes()) }
+        str::from_utf8(self.as_bytes()).unwrap_or("")
     }
 }
 

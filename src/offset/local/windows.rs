@@ -9,7 +9,6 @@
 // except according to those terms.
 
 use std::cmp::Ordering;
-use std::mem::MaybeUninit;
 use std::ptr;
 
 use super::win_bindings::{GetTimeZoneInformationForYear, SYSTEMTIME, TIME_ZONE_INFORMATION};
@@ -133,13 +132,13 @@ impl TzInfo {
         // little sense. But whatever is extrapolated for 1601 or 30827 is what can be extrapolated
         // for years beyond.
         let ref_year = year.clamp(1601, 30827) as u16;
-        let tz_info = unsafe {
-            let mut tz_info = MaybeUninit::<TIME_ZONE_INFORMATION>::uninit();
-            if GetTimeZoneInformationForYear(ref_year, ptr::null_mut(), tz_info.as_mut_ptr()) == 0 {
-                return None;
-            }
-            tz_info.assume_init()
-        };
+        let mut tz_info = TIME_ZONE_INFORMATION::default();
+        // SAFETY: `ptr::null()` requests the current system time zone, and `&mut tz_info`
+        // points to an initialized, writable `TIME_ZONE_INFORMATION`.
+        let ok = unsafe { GetTimeZoneInformationForYear(ref_year, ptr::null(), &mut tz_info) };
+        if ok == 0 {
+            return None;
+        }
         let std_offset = (tz_info.Bias)
             .checked_add(tz_info.StandardBias)
             .and_then(|o| o.checked_mul(60))
@@ -217,7 +216,6 @@ mod tests {
     };
     use crate::{DateTime, FixedOffset, Local, NaiveDate, NaiveDateTime, TimeDelta};
     use crate::{Datelike, TimeZone, Timelike};
-    use std::mem::MaybeUninit;
     use std::ptr;
 
     #[test]
@@ -259,22 +257,20 @@ mod tests {
             }
         }
         fn local_to_utc_time(local: &SYSTEMTIME) -> SYSTEMTIME {
-            let mut sys_time = MaybeUninit::<SYSTEMTIME>::uninit();
-            unsafe { TzSpecificLocalTimeToSystemTime(ptr::null(), local, sys_time.as_mut_ptr()) };
-            // SAFETY: TzSpecificLocalTimeToSystemTime must have succeeded at this point, so we can
-            // assume the value is initialized.
-            unsafe { sys_time.assume_init() }
+            let mut sys_time = SYSTEMTIME::default();
+            // SAFETY: `ptr::null()` selects the current system time zone, and `local` and
+            // `&mut sys_time` point to valid initialized `SYSTEMTIME` structs.
+            let ok = unsafe { TzSpecificLocalTimeToSystemTime(ptr::null(), local, &mut sys_time) };
+            assert_ne!(ok, 0, "TzSpecificLocalTimeToSystemTime failed");
+            sys_time
         }
         const HECTONANOSECS_IN_SEC: i64 = 10_000_000;
         const HECTONANOSEC_TO_UNIX_EPOCH: i64 = 11_644_473_600 * HECTONANOSECS_IN_SEC;
         fn system_time_as_unix_seconds(st: &SYSTEMTIME) -> i64 {
-            let mut init = MaybeUninit::<FILETIME>::uninit();
-            unsafe {
-                SystemTimeToFileTime(st, init.as_mut_ptr());
-            }
-            // SystemTimeToFileTime must have succeeded at this point, so we can assume the value is
-            // initialized.
-            let filetime = unsafe { init.assume_init() };
+            let mut filetime = FILETIME::default();
+            // SAFETY: `st` and `&mut filetime` point to valid initialized structs.
+            let ok = unsafe { SystemTimeToFileTime(st, &mut filetime) };
+            assert_ne!(ok, 0, "SystemTimeToFileTime failed");
             let bit_shift =
                 ((filetime.dwHighDateTime as u64) << 32) | (filetime.dwLowDateTime as u64);
             (bit_shift as i64 - HECTONANOSEC_TO_UNIX_EPOCH) / HECTONANOSECS_IN_SEC

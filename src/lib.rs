@@ -494,8 +494,10 @@
 //! [chrono#1095]: https://github.com/chronotope/chrono/pull/1095
 
 #![doc(test(attr(deny(warnings))))]
+#![deny(unsafe_op_in_unsafe_fn)]
 #![warn(unreachable_pub)]
 #![warn(clippy::tests_outside_test_module)]
+#![warn(clippy::undocumented_unsafe_blocks)]
 #![cfg_attr(not(any(feature = "std", test)), no_std)]
 #![cfg_attr(docsrs, feature(doc_cfg))]
 
