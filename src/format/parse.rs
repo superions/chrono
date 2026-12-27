@@ -228,7 +228,7 @@ pub(crate) fn parse_rfc3339(mut s: &str) -> ParseResult<DateTime<FixedOffset>> {
 
     let sec = digit(fixed, 17)? * 10 + digit(fixed, 18)?;
     let (sec, extra_nanos) = match sec {
-        60 => (59, 1_000_000_000), // rfc3339 allows leap seconds
+        60 if min == 59 => (59, 1_000_000_000), // rfc3339 allows leap seconds at minute 59
         _ => (sec, 0),
     };
 
@@ -380,11 +380,11 @@ where
                 s = s.trim_start();
             }
 
-            Item::Numeric(ref spec, ref _pad) => {
+            Item::Numeric(ref spec, ref pad) => {
                 use super::Numeric::*;
                 type Setter = fn(&mut Parsed, i64) -> ParseResult<()>;
 
-                let (width, signed, set): (usize, bool, Setter) = match *spec {
+                let (mut width, signed, set): (usize, bool, Setter) = match *spec {
                     Year => (4, true, Parsed::set_year),
                     YearDiv100 => (2, false, Parsed::set_year_div_100),
                     YearMod100 => (2, false, Parsed::set_year_mod_100),
@@ -405,19 +405,24 @@ where
                     Minute => (2, false, Parsed::set_minute),
                     Second => (2, false, Parsed::set_second),
                     Nanosecond => (9, false, Parsed::set_nanosecond),
-                    Timestamp => (usize::MAX, false, Parsed::set_timestamp),
+                    Timestamp => (usize::MAX, true, Parsed::set_timestamp),
 
                     // for the future expansion
                     Internal(ref int) => match int._dummy {},
                 };
 
+                if *pad == Pad::Space {
+                    let leading_spaces = s.bytes().take_while(|&b| b == b' ').count();
+                    if leading_spaces < width {
+                        width -= leading_spaces;
+                    }
+                }
                 s = s.trim_start();
                 let v = if signed {
-                    if s.starts_with('-') {
-                        let v = try_consume!(scan::number(&s[1..], 1, usize::MAX));
-                        0i64.checked_sub(v).ok_or(OUT_OF_RANGE)?
-                    } else if s.starts_with('+') {
-                        try_consume!(scan::number(&s[1..], 1, usize::MAX))
+                    if let Some(rest) = s.strip_prefix('-') {
+                        try_consume!(scan::negative_number(rest, 1, usize::MAX))
+                    } else if let Some(rest) = s.strip_prefix('+') {
+                        try_consume!(scan::number(rest, 1, usize::MAX))
                     } else {
                         // if there is no explicit sign, we respect the original `width`
                         try_consume!(scan::number(s, 1, width))
@@ -529,7 +534,11 @@ where
                         // whitespace (%::z :%S) or empty literals. Apply the whitespace
                         // after the offset once we know where it ends.
                         let mut trim_after = false;
-                        let mut precision = OffsetPrecision::Minutes;
+                        let mut precision = match *spec {
+                            TimezoneOffsetTripleColon => OffsetPrecision::OptionalMinutes,
+                            TimezoneOffsetDoubleColon => OffsetPrecision::OptionalSeconds,
+                            _ => OffsetPrecision::Minutes,
+                        };
                         if *spec == TimezoneOffsetDoubleColon {
                             precision = OffsetPrecision::OptionalSeconds;
                             while let Some(next) = items.peek() {
@@ -1766,6 +1775,70 @@ mod tests {
         let mut p = Parsed::new();
         let tail = parse_and_remainder(&mut p, "+01:30:tail", StrftimeItems::new("%::z"));
         assert_eq!(tail, Ok(":tail"));
+    }
+
+    #[test]
+    fn test_chrono_03_parsing_regressions() {
+        // #1841: reject RFC 3339 leap second 60 unless min == 59.
+        assert!(DateTime::parse_from_rfc3339("2024-01-01T10:00:60Z").is_err());
+        assert!(DateTime::parse_from_rfc3339("2024-01-01T10:58:60Z").is_err());
+        assert!(DateTime::parse_from_rfc3339("2016-12-31T23:59:60Z").is_ok());
+
+        // #1842: %:::z round-trips hour-only offsets.
+        let dt = FixedOffset::west_opt(9 * 3600)
+            .unwrap()
+            .with_ymd_and_hms(2013, 8, 9, 23, 54, 35)
+            .unwrap();
+        #[cfg(feature = "alloc")]
+        {
+            let formatted = dt.format("%Y-%m-%d %H:%M:%S %:::z").to_string();
+            assert_eq!(formatted, "2013-08-09 23:54:35 -09");
+            assert_eq!(DateTime::parse_from_str(&formatted, "%Y-%m-%d %H:%M:%S %:::z"), Ok(dt));
+        }
+
+        // %#z / %:::z trailing text belongs to following items or remainder.
+        let mut p = Parsed::new();
+        assert_eq!(parse_and_remainder(&mut p, "-09XYZ", StrftimeItems::new("%#z")), Ok("XYZ"));
+        assert_eq!(p.offset(), Some(-9 * 3600));
+        let mut p = Parsed::new();
+        assert_eq!(parse_and_remainder(&mut p, "-09X", StrftimeItems::new("%#z")), Ok("X"));
+        assert_eq!(p.offset(), Some(-9 * 3600));
+        let mut p = Parsed::new();
+        parse(&mut p, "-09 UTC", StrftimeItems::new("%#z UTC")).unwrap();
+        assert_eq!(p.offset(), Some(-9 * 3600));
+        let mut p = Parsed::new();
+        parse(&mut p, "-09Ttail", StrftimeItems::new("%:::zTtail")).unwrap();
+        assert_eq!(p.offset(), Some(-9 * 3600));
+        let mut p = Parsed::new();
+        assert_eq!(parse(&mut p, "-09:tail", StrftimeItems::new("%#z")), Err(INVALID));
+
+        // #1830: leading spaces count toward space-padded numeric field widths.
+        assert_eq!(
+            crate::NaiveTime::parse_from_str(" 731", "%_H%M"),
+            Ok(crate::NaiveTime::from_hms_opt(7, 31, 0).unwrap())
+        );
+        assert_eq!(
+            crate::NaiveTime::parse_from_str("1731", "%_H%M"),
+            Ok(crate::NaiveTime::from_hms_opt(17, 31, 0).unwrap())
+        );
+
+        // Negative Unix timestamps in %s including i64::MIN.
+        assert_eq!(
+            NaiveDateTime::parse_from_str("-1", "%s"),
+            Ok(DateTime::from_timestamp(-1, 0).unwrap().naive_utc())
+        );
+        assert_eq!(
+            DateTime::parse_from_str("-1", "%s"),
+            Ok(DateTime::from_timestamp(-1, 0).unwrap().fixed_offset())
+        );
+        let mut p = Parsed::new();
+        parse(&mut p, "-9223372036854775808", StrftimeItems::new("%s")).unwrap();
+        assert_eq!(p.timestamp(), Some(i64::MIN));
+        let mut p = Parsed::new();
+        assert_eq!(
+            parse(&mut p, "-9223372036854775809", StrftimeItems::new("%s")),
+            Err(OUT_OF_RANGE)
+        );
     }
 
     #[track_caller]

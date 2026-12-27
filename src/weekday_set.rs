@@ -375,6 +375,11 @@ impl Iterator for WeekdaySetIter {
         self.days.remove(next);
         Some(next)
     }
+
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        let len = self.days.len().into();
+        (len, Some(len))
+    }
 }
 
 impl DoubleEndedIterator for WeekdaySetIter {
@@ -496,5 +501,17 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn iter_size_hint_matches_exact_len() {
+        let mut iter =
+            WeekdaySet::from_array([Weekday::Mon, Weekday::Wed, Weekday::Fri]).iter(Weekday::Tue);
+        while iter.len() > 0 {
+            assert_eq!(iter.size_hint(), (iter.len(), Some(iter.len())));
+            iter.next();
+        }
+        assert_eq!(iter.size_hint(), (0, Some(0)));
+        assert_eq!(iter.len(), 0);
     }
 }

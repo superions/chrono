@@ -157,6 +157,16 @@ impl<'a, I: Iterator<Item = B> + Clone, B: Borrow<Item<'a>>> DelayedFormat<I> {
             }
         }
 
+        #[inline]
+        fn write_century(w: &mut (impl Write + ?Sized), year: i32, pad: Pad) -> fmt::Result {
+            let century = year.div_euclid(100);
+            if (0..100).contains(&century) {
+                write_two(w, century as u8, pad)
+            } else {
+                write_n(w, 2, century as i64, pad, false)
+            }
+        }
+
         fn write_n(
             w: &mut (impl Write + ?Sized),
             n: usize,
@@ -181,12 +191,10 @@ impl<'a, I: Iterator<Item = B> + Clone, B: Borrow<Item<'a>>> DelayedFormat<I> {
 
         match (spec, self.date, self.time) {
             (Year, Some(d), _) => write_year(w, d.year(), pad),
-            (YearDiv100, Some(d), _) => write_two(w, d.year().div_euclid(100) as u8, pad),
+            (YearDiv100, Some(d), _) => write_century(w, d.year(), pad),
             (YearMod100, Some(d), _) => write_two(w, d.year().rem_euclid(100) as u8, pad),
             (IsoYear, Some(d), _) => write_year(w, d.iso_week().year(), pad),
-            (IsoYearDiv100, Some(d), _) => {
-                write_two(w, d.iso_week().year().div_euclid(100) as u8, pad)
-            }
+            (IsoYearDiv100, Some(d), _) => write_century(w, d.iso_week().year(), pad),
             (IsoYearMod100, Some(d), _) => {
                 write_two(w, d.iso_week().year().rem_euclid(100) as u8, pad)
             }
@@ -211,7 +219,7 @@ impl<'a, I: Iterator<Item = B> + Clone, B: Borrow<Item<'a>>> DelayedFormat<I> {
             (Timestamp, Some(d), Some(t)) => {
                 let offset = self.off.as_ref().map(|(_, o)| i64::from(o.local_minus_utc()));
                 let timestamp = d.and_time(t).and_utc().timestamp() - offset.unwrap_or(0);
-                write_n(w, 9, timestamp, pad, false)
+                write_n(w, 1, timestamp, pad, false)
             }
             (Internal(_), _, _) => Ok(()), // for future expansion
             _ => Err(fmt::Error),          // insufficient arguments for given format
@@ -747,6 +755,37 @@ mod tests {
             .unwrap();
         assert_eq!(dt.format("%c").to_string(), "Sat Jun 30 23:59:60 2012");
         assert_eq!(dt.format("%s").to_string(), "1341100799"); // not 1341100800, it's intentional.
+
+        // `%0s` / `%_s` honor documented FW=1 rather than padding to 9 digits.
+        let near_epoch = Utc.timestamp_opt(42, 0).unwrap();
+        assert_eq!(near_epoch.format("%s").to_string(), "42");
+        assert_eq!(near_epoch.format("%0s").to_string(), "42");
+        assert_eq!(near_epoch.format("%_s").to_string(), "42");
+        assert_eq!(near_epoch.format("%-s").to_string(), "42");
+
+        // `%C` and `IsoYearDiv100` for negative and >= 10000 years must not truncate to `u8`.
+        assert_eq!(NaiveDate::from_ymd_opt(-99, 1, 1).unwrap().format("%C").to_string(), "-1");
+        assert_eq!(NaiveDate::from_ymd_opt(-1, 1, 1).unwrap().format("%C").to_string(), "-1");
+        assert_eq!(NaiveDate::from_ymd_opt(0, 1, 1).unwrap().format("%C").to_string(), "00");
+        assert_eq!(NaiveDate::from_ymd_opt(10_000, 1, 1).unwrap().format("%C").to_string(), "100");
+        assert_eq!(NaiveDate::MIN.format("%C").to_string(), "-2622");
+        assert_eq!(NaiveDate::MAX.format("%C").to_string(), "2621");
+        let iso_items =
+            [crate::format::Item::Numeric(crate::format::Numeric::IsoYearDiv100, Pad::Zero)];
+        assert_eq!(
+            NaiveDate::from_ymd_opt(-99, 6, 15)
+                .unwrap()
+                .format_with_items(iso_items.iter())
+                .to_string(),
+            "-1"
+        );
+        assert_eq!(
+            NaiveDate::from_ymd_opt(10_000, 6, 15)
+                .unwrap()
+                .format_with_items(iso_items.iter())
+                .to_string(),
+            "100"
+        );
     }
 
     #[test]

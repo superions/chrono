@@ -426,7 +426,11 @@ impl<'a> StrftimeItems<'a> {
             .collect()
     }
 
-    fn parse_next_item(&mut self, mut remainder: &'a str) -> Option<(&'a str, Item<'a>)> {
+    fn parse_next_item(
+        &mut self,
+        mut remainder: &'a str,
+        #[cfg_attr(not(feature = "unstable-locales"), allow(unused_variables))] in_locale: bool,
+    ) -> Option<(&'a str, Item<'a>)> {
         use InternalInternal::*;
         use Item::{Literal, Space};
         use Numeric::*;
@@ -483,6 +487,13 @@ impl<'a> StrftimeItems<'a> {
         if is_alternate && !HAVE_ALTERNATES.contains(spec) {
             return Some((remainder, self.error(original, remainder)));
         }
+        // Reject padding overrides on compound/locale specifiers before mutating
+        // `self.queue` or `self.locale_str`.
+        if pad_override.is_some()
+            && matches!(spec, 'D' | 'F' | 'R' | 'T' | 'X' | 'c' | 'r' | 'v' | 'x')
+        {
+            return Some((remainder, self.error(original, remainder)));
+        }
 
         macro_rules! queue {
             [$head:expr, $($tail:expr),+ $(,)*] => ({
@@ -524,7 +535,7 @@ impl<'a> StrftimeItems<'a> {
             #[cfg(not(feature = "unstable-locales"))]
             'X' => queue_from_slice!(T_FMT),
             #[cfg(feature = "unstable-locales")]
-            'X' => self.switch_to_locale_str(locales::t_fmt, T_FMT),
+            'X' => self.switch_to_locale_str(locales::t_fmt, T_FMT, in_locale),
             'Y' => num0(Year),
             'Z' => fixed(Fixed::TimezoneName),
             'a' => fixed(Fixed::ShortWeekdayName),
@@ -532,7 +543,7 @@ impl<'a> StrftimeItems<'a> {
             #[cfg(not(feature = "unstable-locales"))]
             'c' => queue_from_slice!(D_T_FMT),
             #[cfg(feature = "unstable-locales")]
-            'c' => self.switch_to_locale_str(locales::d_t_fmt, D_T_FMT),
+            'c' => self.switch_to_locale_str(locales::d_t_fmt, D_T_FMT, in_locale),
             'd' => num0(Day),
             'e' => nums(Day),
             'f' => num0(Nanosecond),
@@ -550,9 +561,9 @@ impl<'a> StrftimeItems<'a> {
             'r' => {
                 if self.locale.is_some() && locales::t_fmt_ampm(self.locale.unwrap()).is_empty() {
                     // 12-hour clock not supported by this locale. Switch to 24-hour format.
-                    self.switch_to_locale_str(locales::t_fmt, T_FMT)
+                    self.switch_to_locale_str(locales::t_fmt, T_FMT, in_locale)
                 } else {
-                    self.switch_to_locale_str(locales::t_fmt_ampm, T_FMT_AMPM)
+                    self.switch_to_locale_str(locales::t_fmt_ampm, T_FMT_AMPM, in_locale)
                 }
             }
             's' => num(Timestamp),
@@ -571,7 +582,7 @@ impl<'a> StrftimeItems<'a> {
             #[cfg(not(feature = "unstable-locales"))]
             'x' => queue_from_slice!(D_FMT),
             #[cfg(feature = "unstable-locales")]
-            'x' => self.switch_to_locale_str(locales::d_fmt, D_FMT),
+            'x' => self.switch_to_locale_str(locales::d_fmt, D_FMT, in_locale),
             'y' => num0(YearMod100),
             'z' => {
                 if is_alternate {
@@ -654,16 +665,22 @@ impl<'a> StrftimeItems<'a> {
         &mut self,
         localized_fmt_str: impl Fn(Locale) -> &'static str,
         fallback: &'static [Item<'static>],
+        in_locale: bool,
     ) -> Item<'a> {
-        if let Some(locale) = self.locale {
-            assert!(self.locale_str.is_empty());
-            let (fmt_str, item) = self.parse_next_item(localized_fmt_str(locale)).unwrap();
-            self.locale_str = fmt_str;
-            item
-        } else {
-            self.queue = &fallback[1..];
-            fallback[0].clone()
+        if !in_locale {
+            if let Some(locale) = self.locale {
+                if self.locale_str.is_empty() {
+                    if let Some((fmt_str, item)) =
+                        self.parse_next_item(localized_fmt_str(locale), true)
+                    {
+                        self.locale_str = fmt_str;
+                        return item;
+                    }
+                }
+            }
         }
+        self.queue = &fallback[1..];
+        fallback[0].clone()
     }
 }
 
@@ -680,13 +697,13 @@ impl<'a> Iterator for StrftimeItems<'a> {
         // We are in the middle of parsing the localized formatting string of a specifier.
         #[cfg(feature = "unstable-locales")]
         if !self.locale_str.is_empty() {
-            let (remainder, item) = self.parse_next_item(self.locale_str)?;
+            let (remainder, item) = self.parse_next_item(self.locale_str, true)?;
             self.locale_str = remainder;
             return Some(item);
         }
 
         // Normal: we are parsing the formatting string.
-        let (remainder, item) = self.parse_next_item(self.remainder)?;
+        let (remainder, item) = self.parse_next_item(self.remainder, false)?;
         self.remainder = remainder;
         Some(item)
     }
@@ -900,6 +917,40 @@ mod tests {
             [internal_fixed(InternalInternal::TimezoneOffsetPermissive)]
         );
         assert_eq!(parse_and_collect("%#m"), [Item::Error]);
+
+        // Padded compound specifiers must fail without leaking queued items or locale strings.
+        for bad in ["%-F", "%_T", "%0D", "%-R", "%_v", "%-x", "%_X", "%0c", "%-r"] {
+            assert_eq!(StrftimeItems::new(bad).collect::<Vec<_>>(), [Item::Error], "{bad}");
+            assert_eq!(
+                StrftimeItems::new_lenient(bad).collect::<Vec<_>>(),
+                [Literal(bad)],
+                "{bad}"
+            );
+        }
+        assert_eq!(
+            StrftimeItems::new_lenient("%-F %Y").collect::<Vec<_>>(),
+            [Literal("%-F"), Space(" "), num0(Year)]
+        );
+        #[cfg(feature = "unstable-locales")]
+        {
+            for bad in ["%-x", "%_X", "%0c", "%-r"] {
+                assert_eq!(
+                    StrftimeItems::new_with_locale(bad, Locale::en_US).collect::<Vec<_>>(),
+                    [Item::Error],
+                    "{bad}"
+                );
+                let mut lenient = StrftimeItems::new_with_locale(bad, Locale::en_US);
+                lenient.lenient = true;
+                assert_eq!(lenient.collect::<Vec<_>>(), [Literal(bad)], "{bad}");
+            }
+            // Empty/recursive locale format strings must fall back without panicking.
+            let mut items = StrftimeItems::new_with_locale("", Locale::en_US);
+            let first = items.switch_to_locale_str(|_| "", super::D_FMT, false);
+            assert_eq!(first, super::D_FMT[0]);
+            let mut items = StrftimeItems::new_with_locale("", Locale::en_US);
+            let first = items.switch_to_locale_str(|_| "%c", super::D_T_FMT, false);
+            assert_eq!(first, super::D_T_FMT[0]);
+        }
     }
 
     #[test]

@@ -45,6 +45,36 @@ pub(super) fn number(s: &str, min: usize, max: usize) -> ParseResult<(&str, i64)
     Ok((&s[core::cmp::min(max, bytes.len())..], n))
 }
 
+/// Tries to parse a negative number's magnitude (after a leading `'-'`) from `min` to `max`
+/// ASCII digits, returning the negated `i64` (supporting `i64::MIN` without overflow).
+#[inline]
+pub(super) fn negative_number(s: &str, min: usize, max: usize) -> ParseResult<(&str, i64)> {
+    assert!(min <= max);
+
+    let bytes = s.as_bytes();
+    if bytes.len() < min {
+        return Err(TOO_SHORT);
+    }
+
+    let mut n = 0i64;
+    for (i, c) in bytes.iter().take(max).copied().enumerate() {
+        if !c.is_ascii_digit() {
+            if i < min {
+                return Err(INVALID);
+            } else {
+                return Ok((&s[i..], n));
+            }
+        }
+
+        n = match n.checked_mul(10).and_then(|n| n.checked_sub((c - b'0') as i64)) {
+            Some(n) => n,
+            None => return Err(OUT_OF_RANGE),
+        };
+    }
+
+    Ok((&s[core::cmp::min(max, bytes.len())..], n))
+}
+
 /// Tries to consume at least one digits as a fractional second.
 /// Returns the number of whole nanoseconds (0--999,999,999).
 pub(super) fn nanosecond(s: &str) -> ParseResult<(&str, u32)> {
@@ -254,25 +284,34 @@ where
     s = &s[2..];
 
     // colons (and possibly other separators)
+    let after_hours = s;
     s = consume_colon(s)?;
 
     // minutes (00--59)
     // if the next two items are digits then we have to add minutes
-    let minutes = if let Ok(ds) = digits(s) {
-        match ds {
-            (m1 @ b'0'..=b'5', m2 @ b'0'..=b'9') => i32::from((m1 - b'0') * 10 + (m2 - b'0')),
-            (b'6'..=b'9', b'0'..=b'9') => return Err(OUT_OF_RANGE),
-            _ => return Err(INVALID),
+    let minutes = match s.as_bytes() {
+        [m1 @ b'0'..=b'5', m2 @ b'0'..=b'9', ..] => {
+            s = &s[2..];
+            i32::from((m1 - b'0') * 10 + (m2 - b'0'))
         }
-    } else if precision == OffsetPrecision::OptionalMinutes {
-        0
-    } else {
-        return Err(TOO_SHORT);
-    };
-    s = match s.len() {
-        len if len >= 2 => &s[2..],
-        0 => s,
-        _ => return Err(TOO_SHORT),
+        [b'6'..=b'9', b'0'..=b'9', ..] => return Err(OUT_OF_RANGE),
+        [b'0'..=b'9'] => return Err(TOO_SHORT),
+        [b'0'..=b'9', ..] => return Err(INVALID),
+        _ if precision == OffsetPrecision::OptionalMinutes => {
+            let consumed_colon = after_hours[..after_hours.len() - s.len()].contains(':');
+            if s.is_empty() {
+                0
+            } else if !consumed_colon {
+                // Preserve trailing non-digit text (and any leading space before it) for
+                // subsequent format items or `parse_and_remainder`.
+                s = after_hours;
+                0
+            } else {
+                return Err(INVALID);
+            }
+        }
+        [] | [_] => return Err(TOO_SHORT),
+        _ => return Err(INVALID),
     };
 
     let mut seconds = hours * 3600 + minutes * 60;

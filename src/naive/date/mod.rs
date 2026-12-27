@@ -2238,11 +2238,22 @@ impl Iterator for NaiveDateDaysIterator {
     }
 
     fn size_hint(&self) -> (usize, Option<usize>) {
-        let exact_size = self.end.signed_duration_since(self.value).num_days();
-        (exact_size as usize, Some(exact_size as usize))
+        let exact_size = self.remaining_days();
+        match usize::try_from(exact_size) {
+            Ok(len) => (len, Some(len)),
+            Err(_) => (usize::MAX, None),
+        }
     }
 }
 
+impl NaiveDateDaysIterator {
+    #[inline]
+    fn remaining_days(&self) -> u64 {
+        self.end.signed_duration_since(self.value).num_days().max(0) as u64
+    }
+}
+
+#[cfg(not(target_pointer_width = "16"))]
 impl ExactSizeIterator for NaiveDateDaysIterator {}
 
 impl DoubleEndedIterator for NaiveDateDaysIterator {
@@ -2258,7 +2269,7 @@ impl DoubleEndedIterator for NaiveDateDaysIterator {
     fn nth_back(&mut self, n: usize) -> Option<Self::Item> {
         // Skipping from the back in O(1) keeps `take(k).rev()` cheap despite the
         // iterator spanning up to `NaiveDate::MAX`.
-        if n >= self.len() {
+        if (n as u64) >= self.remaining_days() {
             self.end = self.value;
             return None;
         }
@@ -2295,11 +2306,22 @@ impl Iterator for NaiveDateWeeksIterator {
     }
 
     fn size_hint(&self) -> (usize, Option<usize>) {
-        let exact_size = self.end.signed_duration_since(self.value).num_weeks();
-        (exact_size as usize, Some(exact_size as usize))
+        let exact_size = self.remaining_weeks();
+        match usize::try_from(exact_size) {
+            Ok(len) => (len, Some(len)),
+            Err(_) => (usize::MAX, None),
+        }
     }
 }
 
+impl NaiveDateWeeksIterator {
+    #[inline]
+    fn remaining_weeks(&self) -> u64 {
+        self.end.signed_duration_since(self.value).num_weeks().max(0) as u64
+    }
+}
+
+#[cfg(not(target_pointer_width = "16"))]
 impl ExactSizeIterator for NaiveDateWeeksIterator {}
 
 impl DoubleEndedIterator for NaiveDateWeeksIterator {
@@ -2315,7 +2337,7 @@ impl DoubleEndedIterator for NaiveDateWeeksIterator {
     fn nth_back(&mut self, n: usize) -> Option<Self::Item> {
         // Skipping from the back in O(1) keeps `take(k).rev()` cheap despite the
         // iterator spanning up to `NaiveDate::MAX`.
-        if n >= self.len() {
+        if (n as u64) >= self.remaining_weeks() {
             self.end = self.value;
             return None;
         }

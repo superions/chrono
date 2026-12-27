@@ -117,7 +117,7 @@ impl FromStr for FixedOffset {
             OffsetPrecision::OptionalSeconds,
             true,
         )?;
-        if !rest.trim_start().is_empty() {
+        if !rest.is_empty() {
             return Err(TOO_LONG);
         }
         Self::east_opt(offset).ok_or(OUT_OF_RANGE)
@@ -241,5 +241,8 @@ mod tests {
         assert_eq!(offset.local_minus_utc, -8 * 3600);
         let offset = FixedOffset::from_str("+06:30").unwrap();
         assert_eq!(offset.local_minus_utc, (6 * 3600) + 1800);
+        assert!(FixedOffset::from_str("+06:30 ").is_err());
+        assert!(FixedOffset::from_str("-0500\n").is_err());
+        assert!(FixedOffset::from_str(" +06:30").is_err());
     }
 }
